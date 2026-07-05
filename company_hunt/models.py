@@ -4,7 +4,7 @@ from typing import Literal, NotRequired, TypedDict
 
 
 PageType = Literal["homepage", "about", "careers", "job_detail"]
-ExtractionMethod = Literal["structured_data", "ats_link", "visible_link", "none"]
+ExtractionMethod = Literal["structured_data", "ats_link", "visible_link", "visible_text", "none"]
 
 
 class CompanyRecord(TypedDict):

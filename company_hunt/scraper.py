@@ -26,6 +26,7 @@ class _LinkAndTextParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.links: list[tuple[str, str]] = []
+        self.text_blocks: list[tuple[str, str]] = []
         self._current_href: str | None = None
         self._current_link_text: list[str] = []
         self.title: str | None = None
@@ -35,6 +36,8 @@ class _LinkAndTextParser(HTMLParser):
         self._script_type: str | None = None
         self._script_chunks: list[str] = []
         self.text_chunks: list[str] = []
+        self._current_text_block_tag: str | None = None
+        self._current_text_block_chunks: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = dict(attrs)
@@ -47,6 +50,9 @@ class _LinkAndTextParser(HTMLParser):
         elif tag == "script":
             self._script_type = attr_map.get("type")
             self._script_chunks = []
+        elif tag in _VISIBLE_TEXT_JOB_TAGS and self._current_text_block_tag is None:
+            self._current_text_block_tag = tag
+            self._current_text_block_chunks = []
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "a":
@@ -62,6 +68,12 @@ class _LinkAndTextParser(HTMLParser):
                 self.script_blocks.append((self._script_type, "".join(self._script_chunks)))
             self._script_type = None
             self._script_chunks = []
+        elif tag == self._current_text_block_tag:
+            text = _normalize_whitespace("".join(self._current_text_block_chunks))
+            if text:
+                self.text_blocks.append((tag, text))
+            self._current_text_block_tag = None
+            self._current_text_block_chunks = []
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
@@ -74,6 +86,8 @@ class _LinkAndTextParser(HTMLParser):
                 self.text_chunks.append(cleaned)
             if self._current_href is not None:
                 self._current_link_text.append(data)
+            if self._current_text_block_tag is not None:
+                self._current_text_block_chunks.append(data)
 
 
 FORBIDDEN_DOMAINS = ("linkedin.com", "crunchbase.com", "dealroom.co")
@@ -125,6 +139,19 @@ TARGET_ROLE_KEYWORDS = (
     "mlops",
     "platform engineer",
 )
+VISIBLE_TEXT_ROLE_TOKENS = (
+    "analyst",
+    "architect",
+    "developer",
+    "designer",
+    "engineer",
+    "manager",
+    "recruiter",
+    "researcher",
+    "scientist",
+    "specialist",
+)
+_VISIBLE_TEXT_JOB_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "li")
 
 
 def scrape_company_evidence(
@@ -315,7 +342,11 @@ def _extract_job_candidates(
     if ats_jobs:
         return ats_jobs
 
-    return _extract_visible_jobs(page_url, parser)
+    visible_jobs = _extract_visible_jobs(page_url, parser)
+    if visible_jobs:
+        return visible_jobs
+
+    return _extract_visible_text_jobs(html, parser)
 
 
 def _job_candidates_from_payload(page_url: str, payload: object) -> list[JobCandidate]:
@@ -605,6 +636,30 @@ def _extract_visible_jobs(page_url: str, parser: _LinkAndTextParser) -> list[Job
     return jobs
 
 
+def _extract_visible_text_jobs(html: str | None, parser: _LinkAndTextParser) -> list[JobCandidate]:
+    clean_text = _clean_text(parser)
+    seen_titles: set[str] = set()
+    jobs: list[JobCandidate] = []
+    for _, text in parser.text_blocks:
+        if not _looks_like_visible_text_job_title(text):
+            continue
+        normalized_title = _normalize_whitespace(text)
+        title_key = normalized_title.lower()
+        if title_key in seen_titles:
+            continue
+        seen_titles.add(title_key)
+        jobs.append(
+            {
+                "title": normalized_title,
+                "url": None,
+                "extraction_method": "visible_text",
+                "raw_description": html,
+                "clean_description": clean_text,
+            }
+        )
+    return jobs
+
+
 def _is_forbidden_url(url: str) -> bool:
     hostname = urlparse(url).hostname
     if hostname is None:
@@ -640,6 +695,16 @@ def _is_clear_job_title(title: str) -> bool:
         if token not in NON_DESCRIPTIVE_TITLE_TOKENS and re.search(r"[a-z]", token) is not None
     ]
     return any(len(token) >= 3 for token in descriptive_tokens)
+
+
+def _looks_like_visible_text_job_title(text: str) -> bool:
+    if not _is_clear_job_title(text):
+        return False
+    normalized = _normalize_whitespace(text)
+    if len(normalized) > 120:
+        return False
+    haystack = normalized.lower()
+    return any(token in haystack for token in VISIBLE_TEXT_ROLE_TOKENS)
 
 
 def _matched_role_fields(

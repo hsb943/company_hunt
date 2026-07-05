@@ -792,6 +792,65 @@ class ScraperTests(unittest.TestCase):
             self.assertEqual(len(detail["scraped_pages"]), 2)
             self.assertIn("We are hiring exceptional people", detail["scraped_pages"][1]["clean_text"] or "")
 
+    def test_scrape_company_evidence_extracts_clear_title_only_jobs_from_careers_page_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            fetched_urls: list[str] = []
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <h2>Senior Backend Platform Engineer</h2>
+                        <p>Build AI infrastructure and operate Python services.</p>
+                        <p>Email careers@example.ai to apply.</p>
+                      </body>
+                    </html>
+                    """,
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: fetched_urls.append(url) or responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            detail = get_company_detail(catalog_path, "company-1")
+            self.assertEqual(
+                fetched_urls,
+                [
+                    "https://example.ai",
+                    "https://example.ai/careers",
+                ],
+            )
+            self.assertEqual(len(detail["jobs"]), 1)
+            self.assertEqual(detail["jobs"][0]["title"], "Senior Backend Platform Engineer")
+            self.assertIsNone(detail["jobs"][0]["url"])
+            self.assertEqual(detail["jobs"][0]["extraction_method"], "visible_text")
+            self.assertEqual(detail["jobs"][0]["matched_role_fields"], ["title", "clean_description"])
+            careers_page = next(page for page in detail["scraped_pages"] if page["page_type"] == "careers")
+            self.assertEqual(careers_page["extraction_method"], "visible_text")
+
 
 if __name__ == "__main__":
     unittest.main()
