@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Callable, cast
+from typing import Callable
 from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
@@ -161,6 +162,12 @@ VISIBLE_TEXT_NON_TITLE_PHRASES = (
     "apply ",
 )
 _VISIBLE_TEXT_JOB_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "li", "div")
+EMBEDDED_JOB_PATH_TOKENS = ("job", "opening", "role", "position", "career")
+EMBEDDED_JOB_URL_TOKENS = ("/job", "/jobs", "/career", "/careers", "/role", "/roles", "/position")
+VISIBLE_JOB_HINT_TOKENS = ("/job", "/career", "engineer", "developer", "scientist", "manager", "recruiter")
+CAREERS_LINK_TOKENS = ("careers", "jobs", "open roles", "openings")
+
+PagePlanItem = tuple[PageType, str, str]
 
 
 def scrape_company_evidence(
@@ -174,14 +181,14 @@ def scrape_company_evidence(
     extracted_job_ids: list[str] = []
     skipped_urls: list[str] = []
 
-    page_plan: list[tuple[PageType, str, str]] = [("homepage", company["website_url"], "seed")]
+    page_plan = deque([_page_plan_item("homepage", company["website_url"], "seed")])
     if company["careers_url"] is not None:
-        page_plan.append(("careers", company["careers_url"], "seed"))
+        page_plan.append(_page_plan_item("careers", company["careers_url"], "seed"))
 
     seen_urls: set[str] = set()
     processed_pages = 0
     while page_plan and processed_pages < PAGE_FETCH_LIMIT:
-        page_type, url, source = page_plan.pop(0)
+        page_type, url, source = page_plan.popleft()
         if url in seen_urls or _is_forbidden_url(url):
             continue
         seen_urls.add(url)
@@ -217,9 +224,9 @@ def scrape_company_evidence(
             about_url = _discover_homepage_page(url, parser, "about")
             careers_url = company["careers_url"] or _discover_homepage_page(url, parser, "careers")
             if about_url is not None:
-                page_plan.append(("about", about_url, "homepage_link"))
+                page_plan.append(_page_plan_item("about", about_url, "homepage_link"))
             if careers_url is not None:
-                page_plan.append(("careers", careers_url, "homepage_link"))
+                page_plan.append(_page_plan_item("careers", careers_url, "homepage_link"))
             continue
 
         if page_type == "careers":
@@ -241,7 +248,7 @@ def scrape_company_evidence(
                 )
                 extracted_job_ids.append(job_record["id"])
                 if candidate["url"] is not None and not _is_forbidden_url(candidate["url"]):
-                    page_plan.append(("job_detail", candidate["url"], candidate["extraction_method"]))
+                    page_plan.append(_page_plan_item("job_detail", candidate["url"], candidate["extraction_method"]))
             continue
 
         if page_type == "job_detail":
@@ -273,7 +280,7 @@ def _upsert_scraped_page(
 ) -> tuple[ScrapedPageRecord, bool]:
     html = response.get("html")
     parser = _parse_html(html)
-    content_hash = _hash_content(html) if html is not None else None
+    content_hash = _hash_content(html)
     existing_page = _find_page(catalog, company_id, url)
 
     if existing_page is not None and existing_page["content_hash"] == content_hash:
@@ -282,39 +289,65 @@ def _upsert_scraped_page(
         existing_page["error"] = response.get("error")
         return existing_page, False
 
-    page_record = existing_page
-    if page_record is None:
-        page_record = cast(
-            ScrapedPageRecord,
-            {
-            "id": str(uuid4()),
-            "company_id": company_id,
-            "url": url,
-            "page_type": cast(PageType, page_type),
-            "source": source,
-            "fetched_at": fetched_at,
-            "http_status": response.get("status"),
-            "content_hash": content_hash,
-            "title": parser.title,
-            "raw_html": html,
-            "clean_text": _clean_text(parser),
-            "extraction_method": "none",
-            "error": response.get("error"),
-            },
-        )
-        catalog["scraped_pages"].append(page_record)
-    else:
-        page_record["page_type"] = cast(PageType, page_type)
-        page_record["source"] = source
-        page_record["fetched_at"] = fetched_at
-        page_record["http_status"] = response.get("status")
-        page_record["content_hash"] = content_hash
-        page_record["title"] = parser.title
-        page_record["raw_html"] = html
-        page_record["clean_text"] = _clean_text(parser)
-        page_record["extraction_method"] = "none"
-        page_record["error"] = response.get("error")
-    return page_record, True
+    page_data = _scraped_page_data(
+        company_id=company_id,
+        url=url,
+        page_type=page_type,
+        source=source,
+        response=response,
+        html=html,
+        fetched_at=fetched_at,
+        parser=parser,
+        content_hash=content_hash,
+    )
+
+    if existing_page is None:
+        catalog["scraped_pages"].append(page_data)
+        return page_data, True
+
+    _update_scraped_page(existing_page, page_data)
+    return existing_page, True
+
+
+def _scraped_page_data(
+    company_id: str,
+    url: str,
+    page_type: PageType,
+    source: str,
+    response: FetchResponse,
+    html: str | None,
+    fetched_at: str,
+    parser: _LinkAndTextParser,
+    content_hash: str | None,
+) -> ScrapedPageRecord:
+    return {
+        "id": str(uuid4()),
+        "company_id": company_id,
+        "url": url,
+        "page_type": page_type,
+        "source": source,
+        "fetched_at": fetched_at,
+        "http_status": response.get("status"),
+        "content_hash": content_hash,
+        "title": parser.title,
+        "raw_html": html,
+        "clean_text": _clean_text(parser),
+        "extraction_method": "none",
+        "error": response.get("error"),
+    }
+
+
+def _update_scraped_page(page_record: ScrapedPageRecord, page_data: ScrapedPageRecord) -> None:
+    page_record["page_type"] = page_data["page_type"]
+    page_record["source"] = page_data["source"]
+    page_record["fetched_at"] = page_data["fetched_at"]
+    page_record["http_status"] = page_data["http_status"]
+    page_record["content_hash"] = page_data["content_hash"]
+    page_record["title"] = page_data["title"]
+    page_record["raw_html"] = page_data["raw_html"]
+    page_record["clean_text"] = page_data["clean_text"]
+    page_record["extraction_method"] = page_data["extraction_method"]
+    page_record["error"] = page_data["error"]
 
 
 def _find_page(catalog: CatalogRecord, company_id: str, url: str) -> ScrapedPageRecord | None:
@@ -366,7 +399,7 @@ def _job_candidates_from_payload(page_url: str, payload: object) -> list[JobCand
         return jobs
 
     if isinstance(payload, dict):
-        payload_dict = cast(dict[str, object], payload)
+        payload_dict = payload
         node_type = payload_dict.get("@type")
         if node_type == "JobPosting":
             title = payload_dict.get("title")
@@ -402,7 +435,7 @@ def _embedded_job_candidates_from_payload(
     if not isinstance(payload, dict):
         return []
 
-    payload_dict = cast(dict[str, object], payload)
+    payload_dict = payload
     candidate = _embedded_job_candidate_from_dict(page_url, payload_dict, path)
     if candidate is not None:
         return [candidate]
@@ -449,15 +482,13 @@ def _embedded_job_candidate_from_dict(
 
 
 def _is_job_shaped_embedded_payload(path_haystack: str, url: str | None) -> bool:
-    path_matches = any(token in path_haystack for token in ("job", "opening", "role", "position", "career"))
+    path_matches = any(token in path_haystack for token in EMBEDDED_JOB_PATH_TOKENS)
     if path_matches:
         return True
     if url is None:
         return False
     url_haystack = url.lower()
-    return any(
-        token in url_haystack for token in ("/job", "/jobs", "/career", "/careers", "/role", "/roles", "/position")
-    )
+    return any(token in url_haystack for token in EMBEDDED_JOB_URL_TOKENS)
 
 
 def _upsert_job(
@@ -472,15 +503,15 @@ def _upsert_job(
         clean_description=candidate.get("clean_description"),
         raw_description=candidate.get("raw_description"),
     )
-    for job in catalog["jobs"]:  # type: ignore[index]
-        if job["company_id"] == company_id and job["title"] == candidate["title"] and job["url"] == candidate["url"]:
-            job["last_seen_at"] = now
-            job["is_active"] = True
-            job["extraction_method"] = candidate["extraction_method"]
-            job["raw_description"] = candidate.get("raw_description")
-            job["clean_description"] = candidate.get("clean_description")
-            job["matched_role_fields"] = matched_role_fields
-            return job
+    existing_job = _find_matching_job(catalog, company_id, candidate["title"], candidate["url"])
+    if existing_job is not None:
+        existing_job["last_seen_at"] = now
+        existing_job["is_active"] = True
+        existing_job["extraction_method"] = candidate["extraction_method"]
+        existing_job["raw_description"] = candidate.get("raw_description")
+        existing_job["clean_description"] = candidate.get("clean_description")
+        existing_job["matched_role_fields"] = matched_role_fields
+        return existing_job
 
     job_record: JobRecord = {
         "id": str(uuid4()),
@@ -499,12 +530,24 @@ def _upsert_job(
     return job_record
 
 
+def _find_matching_job(
+    catalog: CatalogRecord,
+    company_id: str,
+    title: str,
+    url: str | None,
+) -> JobRecord | None:
+    for job in catalog["jobs"]:
+        if job["company_id"] == company_id and job["title"] == title and job["url"] == url:
+            return job
+    return None
+
+
 def _mark_jobs_inactive_for_source(
     catalog: CatalogRecord,
     company_id: str,
     source_page_url: str,
 ) -> None:
-    for job in catalog["jobs"]:  # type: ignore[index]
+    for job in catalog["jobs"]:
         if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
             job["is_active"] = False
 
@@ -515,7 +558,7 @@ def _refresh_jobs_for_source(
     source_page_url: str,
     now: str,
 ) -> None:
-    for job in catalog["jobs"]:  # type: ignore[index]
+    for job in catalog["jobs"]:
         if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
             job["is_active"] = True
             job["last_seen_at"] = now
@@ -530,7 +573,7 @@ def _attach_job_detail(
     now: str,
 ) -> None:
     clean_text = _clean_text(parser)
-    for job in catalog["jobs"]:  # type: ignore[index]
+    for job in catalog["jobs"]:
         if job["company_id"] == company_id and job["url"] == job_url:
             if parser.title and not job["title"]:
                 job["title"] = parser.title
@@ -595,7 +638,7 @@ def _discover_homepage_page(base_url: str, parser: _LinkAndTextParser, kind: str
         haystack = f"{href} {text}".lower()
         if kind == "about" and "about" in haystack:
             return absolute_url
-        if kind == "careers" and any(token in haystack for token in ("careers", "jobs", "open roles", "openings")):
+        if kind == "careers" and any(token in haystack for token in CAREERS_LINK_TOKENS):
             return absolute_url
     return None
 
@@ -630,7 +673,7 @@ def _extract_visible_jobs(page_url: str, parser: _LinkAndTextParser) -> list[Job
         if absolute_hostname != base_hostname:
             continue
         lowered = f"{href} {text}".lower()
-        if not any(token in lowered for token in ("/job", "/career", "engineer", "developer", "scientist", "manager", "recruiter")):
+        if not any(token in lowered for token in VISIBLE_JOB_HINT_TOKENS):
             continue
         title = text or _title_from_url(absolute_url)
         if not title:
@@ -740,3 +783,7 @@ def _matched_role_fields(
 def _contains_target_role_keyword(value: str) -> bool:
     haystack = value.lower()
     return any(keyword in haystack for keyword in TARGET_ROLE_KEYWORDS)
+
+
+def _page_plan_item(page_type: PageType, url: str, source: str) -> PagePlanItem:
+    return (page_type, url, source)

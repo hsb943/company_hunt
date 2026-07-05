@@ -6,9 +6,13 @@ from pathlib import Path
 from company_hunt.models import CatalogRecord
 
 
+def create_empty_catalog() -> CatalogRecord:
+    return {"companies": [], "scraped_pages": [], "jobs": []}
+
+
 def load_catalog(catalog_path: Path) -> CatalogRecord:
     if not catalog_path.exists():
-        return {"companies": [], "scraped_pages": [], "jobs": []}
+        return create_empty_catalog()
 
     with catalog_path.open("r", encoding="utf-8") as file_handle:
         raw_catalog = json.load(file_handle)

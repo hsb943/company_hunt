@@ -2,29 +2,35 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from company_hunt.models import CompanyDetail
+from company_hunt.models import CatalogRecord, CompanyDetail, CompanyRecord, JobRecord, ScrapedPageRecord
 from company_hunt.storage import load_catalog
 
 
 def get_company_detail(catalog_path: Path, company_id: str) -> CompanyDetail:
     catalog = load_catalog(catalog_path)
-    company = next(
-        (candidate for candidate in catalog["companies"] if candidate["id"] == company_id),
-        None,
-    )
+    company = _find_company(catalog, company_id)
+
+    scraped_pages = _company_scraped_pages(catalog, company_id)
+    jobs = _company_jobs(catalog, company_id)
+    return {"company": company, "scraped_pages": scraped_pages, "jobs": jobs}
+
+
+def _find_company(catalog: CatalogRecord, company_id: str) -> CompanyRecord:
+    company = next((candidate for candidate in catalog["companies"] if candidate["id"] == company_id), None)
     if company is None:
         raise ValueError(f"Unknown company id: {company_id}")
+    return company
 
-    scraped_pages = sorted(
+
+def _company_scraped_pages(catalog: CatalogRecord, company_id: str) -> list[ScrapedPageRecord]:
+    return sorted(
         (page for page in catalog["scraped_pages"] if page["company_id"] == company_id),
         key=lambda page: (page["fetched_at"], page["url"]),
     )
-    jobs = sorted(
+
+
+def _company_jobs(catalog: CatalogRecord, company_id: str) -> list[JobRecord]:
+    return sorted(
         (job for job in catalog["jobs"] if job["company_id"] == company_id),
         key=lambda job: (job["title"].lower(), job["url"] or ""),
     )
-    return {
-        "company": company,
-        "scraped_pages": scraped_pages,
-        "jobs": jobs,
-    }
