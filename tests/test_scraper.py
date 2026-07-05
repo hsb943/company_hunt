@@ -1,0 +1,378 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from company_hunt.detail import get_company_detail
+from company_hunt.models import CatalogRecord, CompanyRecord, FetchResponse
+from company_hunt.scraper import scrape_company_evidence
+from company_hunt.storage import load_catalog, save_catalog
+
+
+class ScraperTests(unittest.TestCase):
+    def test_scrape_company_evidence_extracts_structured_jobs_from_careers_page(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Example AI</title></head>
+                      <body><a href="/careers">Careers</a></body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head>
+                        <title>Careers</title>
+                        <script type="application/ld+json">
+                          {
+                            "@context": "https://schema.org",
+                            "@type": "JobPosting",
+                            "title": "ML Infrastructure Engineer",
+                            "description": "Build inference systems",
+                            "url": "https://example.ai/jobs/ml-infra"
+                          }
+                        </script>
+                      </head>
+                      <body><h1>Careers</h1></body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/jobs/ml-infra": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>ML Infrastructure Engineer</title></head>
+                      <body>Build inference systems</body>
+                    </html>
+                    """,
+                },
+            }
+
+            summary = scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            self.assertEqual(len(summary["scraped_page_ids"]), 3)
+            self.assertEqual(len(summary["extracted_job_ids"]), 1)
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(len(catalog["scraped_pages"]), 3)
+            self.assertEqual(len(catalog["jobs"]), 1)
+            self.assertEqual(
+                catalog["jobs"][0]["title"],
+                "ML Infrastructure Engineer",
+            )
+            self.assertEqual(
+                catalog["jobs"][0]["url"],
+                "https://example.ai/jobs/ml-infra",
+            )
+            self.assertEqual(
+                catalog["jobs"][0]["extraction_method"],
+                "structured_data",
+            )
+
+    def test_scrape_company_evidence_stores_failed_fetches(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 504,
+                    "error": "timeout",
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            catalog = load_catalog(catalog_path)
+            careers_page = next(page for page in catalog["scraped_pages"] if page["url"].endswith("/careers"))
+            self.assertEqual(careers_page["http_status"], 504)
+            self.assertEqual(careers_page["error"], "timeout")
+            self.assertIsNone(careers_page["content_hash"])
+            self.assertEqual(catalog["jobs"], [])
+
+    def test_scrape_company_evidence_skips_reprocessing_when_hash_is_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head>
+                        <title>Careers</title>
+                        <script type="application/ld+json">
+                          {"@type": "JobPosting", "title": "Platform Engineer", "url": "/jobs/platform"}
+                        </script>
+                      </head>
+                      <body></body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/jobs/platform": {
+                    "status": 200,
+                    "html": "<html><head><title>Platform Engineer</title></head><body>Build systems</body></html>",
+                },
+            }
+
+            first_summary = scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+            second_summary = scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-06T00:00:00Z",
+            )
+
+            self.assertEqual(second_summary["extracted_job_ids"], [])
+            self.assertIn("https://example.ai/careers", second_summary["skipped_urls"])
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(len(catalog["jobs"]), 1)
+            self.assertEqual(len(catalog["scraped_pages"]), 3)
+            self.assertEqual(len(first_summary["extracted_job_ids"]), 1)
+
+    def test_scrape_company_evidence_limits_scope_and_prefers_ats_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": None,
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            fetched_urls: list[str] = []
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Home</title></head>
+                      <body>
+                        <a href="/about">About</a>
+                        <a href="/careers">Jobs</a>
+                        <a href="https://linkedin.com/company/example-ai">LinkedIn</a>
+                        <a href="https://crunchbase.com/organization/example-ai">Crunchbase</a>
+                        <a href="/blog">Blog</a>
+                      </body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/about": {
+                    "status": 200,
+                    "html": "<html><head><title>About</title></head><body>About us</body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <p>We are hiring across the team.</p>
+                        <a href="https://jobs.ashbyhq.com/example/req-123">ML Platform Engineer</a>
+                        <a href="/careers/founding-recruiter">Founding Recruiter</a>
+                      </body>
+                    </html>
+                    """,
+                },
+                "https://jobs.ashbyhq.com/example/req-123": {
+                    "status": 200,
+                    "html": "<html><head><title>ML Platform Engineer</title></head><body>Operate Kubernetes inference systems.</body></html>",
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: fetched_urls.append(url) or responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            self.assertEqual(
+                fetched_urls,
+                [
+                    "https://example.ai",
+                    "https://example.ai/about",
+                    "https://example.ai/careers",
+                    "https://jobs.ashbyhq.com/example/req-123",
+                ],
+            )
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(
+                [page["page_type"] for page in catalog["scraped_pages"]],
+                ["homepage", "about", "careers", "job_detail"],
+            )
+            self.assertEqual(len(catalog["jobs"]), 1)
+            self.assertEqual(catalog["jobs"][0]["title"], "ML Platform Engineer")
+            self.assertEqual(catalog["jobs"][0]["extraction_method"], "ats_link")
+
+    def test_scrape_company_evidence_uses_visible_job_links_when_no_structured_or_ats_jobs_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <a href="/jobs/backend-platform-engineer">Backend Platform Engineer</a>
+                        <p>We are hiring great people.</p>
+                      </body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/jobs/backend-platform-engineer": {
+                    "status": 200,
+                    "html": "<html><head><title>Backend Platform Engineer</title></head><body>Build APIs.</body></html>",
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(len(catalog["jobs"]), 1)
+            self.assertEqual(
+                catalog["jobs"][0]["url"],
+                "https://example.ai/jobs/backend-platform-engineer",
+            )
+            self.assertEqual(catalog["jobs"][0]["extraction_method"], "visible_link")
+
+    def test_scrape_company_evidence_keeps_vague_hiring_copy_as_evidence_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <p>We are hiring exceptional people to join our mission.</p>
+                      </body>
+                    </html>
+                    """,
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            detail = get_company_detail(catalog_path, "company-1")
+            self.assertEqual(detail["jobs"], [])
+            self.assertEqual(len(detail["scraped_pages"]), 2)
+            self.assertIn("We are hiring exceptional people", detail["scraped_pages"][1]["clean_text"] or "")
+
+
+if __name__ == "__main__":
+    unittest.main()

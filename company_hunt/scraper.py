@@ -1,0 +1,455 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Callable, cast
+from urllib.parse import urljoin, urlparse
+from uuid import uuid4
+
+from company_hunt.models import (
+    CatalogRecord,
+    CompanyRecord,
+    FetchResponse,
+    JobCandidate,
+    JobRecord,
+    PageType,
+    ScrapeSummary,
+    ScrapedPageRecord,
+)
+from company_hunt.storage import load_catalog, save_catalog
+
+
+class _LinkAndTextParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[tuple[str, str]] = []
+        self._current_href: str | None = None
+        self._current_link_text: list[str] = []
+        self.title: str | None = None
+        self._in_title = False
+        self._title_chunks: list[str] = []
+        self.script_blocks: list[tuple[str, str]] = []
+        self._script_type: str | None = None
+        self._script_chunks: list[str] = []
+        self.text_chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "a":
+            self._current_href = attr_map.get("href")
+            self._current_link_text = []
+        elif tag == "title":
+            self._in_title = True
+            self._title_chunks = []
+        elif tag == "script":
+            self._script_type = attr_map.get("type")
+            self._script_chunks = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            if self._current_href:
+                self.links.append((self._current_href, _normalize_whitespace("".join(self._current_link_text))))
+            self._current_href = None
+            self._current_link_text = []
+        elif tag == "title":
+            self._in_title = False
+            self.title = _normalize_whitespace("".join(self._title_chunks)) or None
+        elif tag == "script":
+            if self._script_type:
+                self.script_blocks.append((self._script_type, "".join(self._script_chunks)))
+            self._script_type = None
+            self._script_chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self._title_chunks.append(data)
+        elif self._script_type is not None:
+            self._script_chunks.append(data)
+        else:
+            cleaned = _normalize_whitespace(data)
+            if cleaned:
+                self.text_chunks.append(cleaned)
+            if self._current_href is not None:
+                self._current_link_text.append(data)
+
+
+FORBIDDEN_DOMAINS = ("linkedin.com", "crunchbase.com", "dealroom.co")
+ATS_DOMAINS = (
+    "boards.greenhouse.io",
+    "jobs.lever.co",
+    "jobs.ashbyhq.com",
+    "apply.workable.com",
+    "wellfound.com",
+    "www.ycombinator.com",
+)
+PAGE_FETCH_LIMIT = 10
+
+
+def scrape_company_evidence(
+    company: CompanyRecord,
+    catalog_path: Path,
+    fetcher: Callable[[str], FetchResponse],
+    now: str,
+) -> ScrapeSummary:
+    catalog = load_catalog(catalog_path)
+    scraped_page_ids: list[str] = []
+    extracted_job_ids: list[str] = []
+    skipped_urls: list[str] = []
+
+    page_plan: list[tuple[PageType, str, str]] = [("homepage", company["website_url"], "seed")]
+    if company["careers_url"] is not None:
+        page_plan.append(("careers", company["careers_url"], "seed"))
+
+    seen_urls: set[str] = set()
+    processed_pages = 0
+    while page_plan and processed_pages < PAGE_FETCH_LIMIT:
+        page_type, url, source = page_plan.pop(0)
+        if url in seen_urls or _is_forbidden_url(url):
+            continue
+        seen_urls.add(url)
+        processed_pages += 1
+        response = fetcher(url)
+        page_record, page_changed = _upsert_scraped_page(
+            catalog=catalog,
+            company_id=company["id"],
+            url=url,
+            page_type=page_type,
+            source=source,
+            response=response,
+            fetched_at=now,
+        )
+        scraped_page_ids.append(page_record["id"])
+        html = response.get("html")
+        parser = _parse_html(html)
+
+        if not page_changed:
+            skipped_urls.append(url)
+            continue
+
+        if page_type == "homepage":
+            about_url = _discover_homepage_page(url, parser, "about")
+            careers_url = company["careers_url"] or _discover_homepage_page(url, parser, "careers")
+            if about_url is not None:
+                page_plan.append(("about", about_url, "homepage_link"))
+            if careers_url is not None:
+                page_plan.append(("careers", careers_url, "homepage_link"))
+            continue
+
+        if page_type == "careers":
+            for candidate in _extract_job_candidates(url, html, parser):
+                job_record = _upsert_job(
+                    catalog=catalog,
+                    company_id=company["id"],
+                    candidate=candidate,
+                    now=now,
+                    source_page_url=url,
+                )
+                extracted_job_ids.append(job_record["id"])
+                if candidate["url"] is not None and not _is_forbidden_url(candidate["url"]):
+                    page_plan.append(("job_detail", candidate["url"], candidate["extraction_method"]))
+            continue
+
+        if page_type == "job_detail":
+            _attach_job_detail(
+                catalog=catalog,
+                company_id=company["id"],
+                job_url=url,
+                parser=parser,
+                html=html,
+                now=now,
+            )
+
+    save_catalog(catalog_path, catalog)
+    return {
+        "scraped_page_ids": scraped_page_ids,
+        "extracted_job_ids": extracted_job_ids,
+        "skipped_urls": skipped_urls,
+    }
+
+
+def _upsert_scraped_page(
+    catalog: CatalogRecord,
+    company_id: str,
+    url: str,
+    page_type: PageType,
+    source: str,
+    response: FetchResponse,
+    fetched_at: str,
+) -> tuple[ScrapedPageRecord, bool]:
+    html = response.get("html")
+    parser = _parse_html(html)
+    content_hash = _hash_content(html) if html is not None else None
+    existing_page = _find_page(catalog, company_id, url)
+
+    if existing_page is not None and existing_page["content_hash"] == content_hash:
+        existing_page["fetched_at"] = fetched_at
+        existing_page["http_status"] = response.get("status")
+        existing_page["error"] = response.get("error")
+        return existing_page, False
+
+    page_record = existing_page
+    if page_record is None:
+        page_record = cast(
+            ScrapedPageRecord,
+            {
+            "id": str(uuid4()),
+            "company_id": company_id,
+            "url": url,
+            "page_type": cast(PageType, page_type),
+            "source": source,
+            "fetched_at": fetched_at,
+            "http_status": response.get("status"),
+            "content_hash": content_hash,
+            "title": parser.title,
+            "raw_html": html,
+            "clean_text": _clean_text(parser),
+            "extraction_method": "none",
+            "error": response.get("error"),
+            },
+        )
+        catalog["scraped_pages"].append(page_record)
+    else:
+        page_record["page_type"] = cast(PageType, page_type)
+        page_record["source"] = source
+        page_record["fetched_at"] = fetched_at
+        page_record["http_status"] = response.get("status")
+        page_record["content_hash"] = content_hash
+        page_record["title"] = parser.title
+        page_record["raw_html"] = html
+        page_record["clean_text"] = _clean_text(parser)
+        page_record["extraction_method"] = "none"
+        page_record["error"] = response.get("error")
+    return page_record, True
+
+
+def _find_page(catalog: CatalogRecord, company_id: str, url: str) -> ScrapedPageRecord | None:
+    for page in catalog["scraped_pages"]:
+        if page["company_id"] == company_id and page["url"] == url:
+            return page
+    return None
+
+
+def _extract_structured_jobs(page_url: str, html: str) -> list[JobCandidate]:
+    jobs: list[JobCandidate] = []
+    for script_type, script_body in _parse_html(html).script_blocks:
+        if script_type != "application/ld+json":
+            continue
+        for payload in _load_json_documents(script_body):
+            jobs.extend(_job_candidates_from_payload(page_url, payload))
+    return jobs
+
+
+def _extract_job_candidates(
+    page_url: str,
+    html: str | None,
+    parser: _LinkAndTextParser,
+) -> list[JobCandidate]:
+    structured_jobs = _extract_structured_jobs(page_url, html or "")
+    if structured_jobs:
+        return structured_jobs
+
+    ats_jobs = _extract_ats_jobs(page_url, parser)
+    if ats_jobs:
+        return ats_jobs
+
+    return _extract_visible_jobs(page_url, parser)
+
+
+def _job_candidates_from_payload(page_url: str, payload: object) -> list[JobCandidate]:
+    if isinstance(payload, list):
+        jobs: list[JobCandidate] = []
+        for item in payload:
+            jobs.extend(_job_candidates_from_payload(page_url, item))
+        return jobs
+
+    if isinstance(payload, dict):
+        payload_dict = cast(dict[str, object], payload)
+        node_type = payload_dict.get("@type")
+        if node_type == "JobPosting":
+            title = payload_dict.get("title")
+            description = payload_dict.get("description")
+            if isinstance(title, str) and title.strip():
+                return [
+                    {
+                        "title": title.strip(),
+                        "url": _absolute_url(page_url, payload_dict.get("url")),
+                        "extraction_method": "structured_data",
+                        "raw_description": description if isinstance(description, str) else None,
+                        "clean_description": _normalize_whitespace(description) if isinstance(description, str) else None,
+                    }
+                ]
+        graph = payload_dict.get("@graph")
+        if graph is not None:
+            return _job_candidates_from_payload(page_url, graph)
+
+    return []
+
+
+def _upsert_job(
+    catalog: CatalogRecord,
+    company_id: str,
+    candidate: JobCandidate,
+    now: str,
+    source_page_url: str,
+) -> JobRecord:
+    for job in catalog["jobs"]:  # type: ignore[index]
+        if job["company_id"] == company_id and job["title"] == candidate["title"] and job["url"] == candidate["url"]:
+            job["last_seen_at"] = now
+            job["is_active"] = True
+            job["extraction_method"] = candidate["extraction_method"]
+            job["raw_description"] = candidate.get("raw_description")
+            job["clean_description"] = candidate.get("clean_description")
+            return job
+
+    job_record: JobRecord = {
+        "id": str(uuid4()),
+        "company_id": company_id,
+        "title": candidate["title"],
+        "url": candidate["url"],
+        "is_active": True,
+        "last_seen_at": now,
+        "extraction_method": candidate["extraction_method"],
+        "matched_role_fields": [],
+        "raw_description": candidate.get("raw_description"),
+        "clean_description": candidate.get("clean_description"),
+        "source_page_url": source_page_url,
+    }
+    catalog["jobs"].append(job_record)
+    return job_record
+
+
+def _attach_job_detail(
+    catalog: CatalogRecord,
+    company_id: str,
+    job_url: str,
+    parser: _LinkAndTextParser,
+    html: str | None,
+    now: str,
+) -> None:
+    clean_text = _clean_text(parser)
+    for job in catalog["jobs"]:  # type: ignore[index]
+        if job["company_id"] == company_id and job["url"] == job_url:
+            if parser.title and not job["title"]:
+                job["title"] = parser.title
+            job["raw_description"] = html
+            job["clean_description"] = clean_text
+            job["last_seen_at"] = now
+            return
+
+
+def _parse_html(html: str | None) -> _LinkAndTextParser:
+    parser = _LinkAndTextParser()
+    if html:
+        parser.feed(html)
+    return parser
+
+
+def _load_json_documents(script_body: str) -> list[object]:
+    try:
+        return [json.loads(script_body)]
+    except json.JSONDecodeError:
+        return []
+
+
+def _hash_content(html: str | None) -> str | None:
+    if html is None:
+        return None
+    return hashlib.sha256(html.encode("utf-8")).hexdigest()
+
+
+def _clean_text(parser: _LinkAndTextParser) -> str | None:
+    text = _normalize_whitespace(" ".join(parser.text_chunks))
+    return text or None
+
+
+def _absolute_url(base_url: str, maybe_url: object) -> str | None:
+    if not isinstance(maybe_url, str) or not maybe_url.strip():
+        return None
+    return urljoin(base_url, maybe_url)
+
+
+def _normalize_whitespace(value: str | None) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _discover_homepage_page(base_url: str, parser: _LinkAndTextParser, kind: str) -> str | None:
+    for href, text in parser.links:
+        absolute_url = _absolute_url(base_url, href)
+        if absolute_url is None or _is_forbidden_url(absolute_url):
+            continue
+        haystack = f"{href} {text}".lower()
+        if kind == "about" and "about" in haystack:
+            return absolute_url
+        if kind == "careers" and any(token in haystack for token in ("careers", "jobs", "open roles", "openings")):
+            return absolute_url
+    return None
+
+
+def _extract_ats_jobs(page_url: str, parser: _LinkAndTextParser) -> list[JobCandidate]:
+    jobs: list[JobCandidate] = []
+    for href, text in parser.links:
+        absolute_url = _absolute_url(page_url, href)
+        if absolute_url is None or not _is_ats_url(absolute_url):
+            continue
+        title = text or _title_from_url(absolute_url)
+        if not title:
+            continue
+        jobs.append(
+            {
+                "title": title,
+                "url": absolute_url,
+                "extraction_method": "ats_link",
+            }
+        )
+    return jobs
+
+
+def _extract_visible_jobs(page_url: str, parser: _LinkAndTextParser) -> list[JobCandidate]:
+    jobs: list[JobCandidate] = []
+    base_hostname = urlparse(page_url).hostname
+    for href, text in parser.links:
+        absolute_url = _absolute_url(page_url, href)
+        if absolute_url is None or _is_forbidden_url(absolute_url):
+            continue
+        absolute_hostname = urlparse(absolute_url).hostname
+        if absolute_hostname != base_hostname:
+            continue
+        lowered = f"{href} {text}".lower()
+        if not any(token in lowered for token in ("/job", "/career", "engineer", "developer", "scientist", "manager", "recruiter")):
+            continue
+        title = text or _title_from_url(absolute_url)
+        if not title:
+            continue
+        jobs.append(
+            {
+                "title": title,
+                "url": absolute_url,
+                "extraction_method": "visible_link",
+            }
+        )
+    return jobs
+
+
+def _is_forbidden_url(url: str) -> bool:
+    hostname = urlparse(url).hostname
+    if hostname is None:
+        return False
+    return any(hostname == domain or hostname.endswith(f".{domain}") for domain in FORBIDDEN_DOMAINS)
+
+
+def _is_ats_url(url: str) -> bool:
+    hostname = urlparse(url).hostname
+    if hostname is None:
+        return False
+    return any(hostname == domain or hostname.endswith(f".{domain}") for domain in ATS_DOMAINS)
+
+
+def _title_from_url(url: str) -> str:
+    path = urlparse(url).path.rsplit("/", maxsplit=1)[-1]
+    title = path.replace("-", " ").replace("_", " ").strip()
+    return title.title()

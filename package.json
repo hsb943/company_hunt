@@ -1,0 +1,8 @@
+{
+  "name": "company-hunt",
+  "private": true,
+  "scripts": {
+    "typecheck": "npx --yes pyright",
+    "test": "python3 -m unittest discover -s tests -p 'test_*.py'"
+  }
+}

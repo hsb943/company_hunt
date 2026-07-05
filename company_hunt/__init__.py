@@ -1,0 +1,1 @@
+"""Company Hunt application package."""
