@@ -92,6 +92,8 @@ class ScraperTests(unittest.TestCase):
                 catalog["jobs"][0]["extraction_method"],
                 "structured_data",
             )
+            careers_page = next(page for page in catalog["scraped_pages"] if page["page_type"] == "careers")
+            self.assertEqual(careers_page["extraction_method"], "structured_data")
 
     def test_scrape_company_evidence_stores_failed_fetches(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

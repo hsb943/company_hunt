@@ -139,7 +139,10 @@ def scrape_company_evidence(
             continue
 
         if page_type == "careers":
-            for candidate in _extract_job_candidates(url, html, parser):
+            candidates = _extract_job_candidates(url, html, parser)
+            if candidates:
+                page_record["extraction_method"] = candidates[0]["extraction_method"]
+            for candidate in candidates:
                 job_record = _upsert_job(
                     catalog=catalog,
                     company_id=company["id"],
