@@ -187,6 +187,77 @@ class ScraperTests(unittest.TestCase):
                 "Own model serving reliability",
             )
 
+    def test_scrape_company_evidence_extracts_embedded_json_jobs_without_detail_urls(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            fetched_urls: list[str] = []
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Example AI</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head>
+                        <title>Careers</title>
+                        <script type="application/json">
+                          {
+                            "props": {
+                              "pageProps": {
+                                "jobs": [
+                                  {
+                                    "title": "LLM Platform Engineer",
+                                    "description": "Build GPU inference systems"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        </script>
+                      </head>
+                      <body>
+                        <h1>Careers</h1>
+                      </body>
+                    </html>
+                    """,
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: fetched_urls.append(url) or responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(
+                fetched_urls,
+                [
+                    "https://example.ai",
+                    "https://example.ai/careers",
+                ],
+            )
+            self.assertEqual(len(catalog["jobs"]), 1)
+            self.assertEqual(catalog["jobs"][0]["title"], "LLM Platform Engineer")
+            self.assertIsNone(catalog["jobs"][0]["url"])
+            self.assertEqual(catalog["jobs"][0]["extraction_method"], "structured_data")
+            self.assertEqual(catalog["jobs"][0]["matched_role_fields"], ["title", "clean_description"])
+
     def test_scrape_company_evidence_stores_failed_fetches(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             catalog_path = Path(temp_dir) / "catalog.json"

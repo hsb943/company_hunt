@@ -393,14 +393,9 @@ def _embedded_job_candidate_from_dict(
         or payload_dict.get("path")
     )
     url = _absolute_url(page_url, raw_url)
-    if url is None:
-        return None
 
     path_haystack = " ".join(path)
-    url_haystack = url.lower()
-    if not any(token in path_haystack for token in ("job", "opening", "role", "position", "career")) and not any(
-        token in url_haystack for token in ("/job", "/jobs", "/career", "/careers", "/role", "/roles", "/position")
-    ):
+    if not _is_job_shaped_embedded_payload(path_haystack, url):
         return None
 
     description = payload_dict.get("description")
@@ -411,6 +406,18 @@ def _embedded_job_candidate_from_dict(
         "raw_description": description if isinstance(description, str) else None,
         "clean_description": _normalize_whitespace(description) if isinstance(description, str) else None,
     }
+
+
+def _is_job_shaped_embedded_payload(path_haystack: str, url: str | None) -> bool:
+    path_matches = any(token in path_haystack for token in ("job", "opening", "role", "position", "career"))
+    if path_matches:
+        return True
+    if url is None:
+        return False
+    url_haystack = url.lower()
+    return any(
+        token in url_haystack for token in ("/job", "/jobs", "/career", "/careers", "/role", "/roles", "/position")
+    )
 
 
 def _upsert_job(
