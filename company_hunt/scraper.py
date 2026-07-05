@@ -128,6 +128,13 @@ def scrape_company_evidence(
             continue
 
         if not page_changed:
+            if page_type == "careers":
+                _refresh_jobs_for_source(
+                    catalog=catalog,
+                    company_id=company["id"],
+                    source_page_url=url,
+                    now=now,
+                )
             skipped_urls.append(url)
             continue
 
@@ -339,6 +346,18 @@ def _mark_jobs_inactive_for_source(
     for job in catalog["jobs"]:  # type: ignore[index]
         if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
             job["is_active"] = False
+
+
+def _refresh_jobs_for_source(
+    catalog: CatalogRecord,
+    company_id: str,
+    source_page_url: str,
+    now: str,
+) -> None:
+    for job in catalog["jobs"]:  # type: ignore[index]
+        if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
+            job["is_active"] = True
+            job["last_seen_at"] = now
 
 
 def _attach_job_detail(
