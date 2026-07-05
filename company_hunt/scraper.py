@@ -151,7 +151,16 @@ VISIBLE_TEXT_ROLE_TOKENS = (
     "scientist",
     "specialist",
 )
-_VISIBLE_TEXT_JOB_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "li")
+VISIBLE_TEXT_NON_TITLE_PHRASES = (
+    "we are hiring",
+    "join our",
+    "join us",
+    "come build",
+    "our mission",
+    "email ",
+    "apply ",
+)
+_VISIBLE_TEXT_JOB_TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "li", "div")
 
 
 def scrape_company_evidence(
@@ -704,6 +713,12 @@ def _looks_like_visible_text_job_title(text: str) -> bool:
     if len(normalized) > 120:
         return False
     haystack = normalized.lower()
+    if len(re.findall(r"[a-z0-9]+", haystack)) > 8:
+        return False
+    if any(phrase in haystack for phrase in VISIBLE_TEXT_NON_TITLE_PHRASES):
+        return False
+    if re.search(r"[.!?@]", normalized) is not None:
+        return False
     return any(token in haystack for token in VISIBLE_TEXT_ROLE_TOKENS)
 
 
