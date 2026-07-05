@@ -135,6 +135,65 @@ class ScraperTests(unittest.TestCase):
             self.assertIsNone(careers_page["content_hash"])
             self.assertEqual(catalog["jobs"], [])
 
+    def test_scrape_company_evidence_does_not_extract_jobs_from_gated_careers_pages(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            fetched_urls: list[str] = []
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 403,
+                    "error": "forbidden",
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <p>Please sign in to continue.</p>
+                        <a href="https://jobs.ashbyhq.com/example/req-123">ML Platform Engineer</a>
+                      </body>
+                    </html>
+                    """,
+                },
+            }
+
+            summary = scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: fetched_urls.append(url) or responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            self.assertEqual(summary["extracted_job_ids"], [])
+            self.assertEqual(
+                fetched_urls,
+                [
+                    "https://example.ai",
+                    "https://example.ai/careers",
+                ],
+            )
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(catalog["jobs"], [])
+            careers_page = next(page for page in catalog["scraped_pages"] if page["url"].endswith("/careers"))
+            self.assertEqual(careers_page["http_status"], 403)
+            self.assertEqual(careers_page["error"], "forbidden")
+            self.assertEqual(careers_page["extraction_method"], "none")
+
     def test_scrape_company_evidence_skips_reprocessing_when_hash_is_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             catalog_path = Path(temp_dir) / "catalog.json"

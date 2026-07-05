@@ -124,6 +124,8 @@ def scrape_company_evidence(
         scraped_page_ids.append(page_record["id"])
         html = response.get("html")
         parser = _parse_html(html)
+        if not _is_successful_response(response):
+            continue
 
         if not page_changed:
             skipped_urls.append(url)
@@ -361,6 +363,11 @@ def _hash_content(html: str | None) -> str | None:
     if html is None:
         return None
     return hashlib.sha256(html.encode("utf-8")).hexdigest()
+
+
+def _is_successful_response(response: FetchResponse) -> bool:
+    status = response.get("status")
+    return status is not None and 200 <= status < 300
 
 
 def _clean_text(parser: _LinkAndTextParser) -> str | None:
