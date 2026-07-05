@@ -85,6 +85,35 @@ ATS_DOMAINS = (
     "wellfound.com",
     "www.ycombinator.com",
 )
+GENERIC_JOB_TITLES = {
+    "apply",
+    "apply now",
+    "job",
+    "jobs",
+    "opening",
+    "openings",
+    "position",
+    "positions",
+    "role",
+    "roles",
+    "view job",
+    "view role",
+}
+NON_DESCRIPTIVE_TITLE_TOKENS = {
+    "apply",
+    "details",
+    "job",
+    "jobs",
+    "now",
+    "opening",
+    "openings",
+    "position",
+    "positions",
+    "req",
+    "role",
+    "roles",
+    "view",
+}
 PAGE_FETCH_LIMIT = 10
 TARGET_ROLE_KEYWORDS = (
     "ai platform",
@@ -531,7 +560,7 @@ def _extract_ats_jobs(page_url: str, parser: _LinkAndTextParser) -> list[JobCand
         if absolute_url is None or not _is_ats_url(absolute_url):
             continue
         title = text or _title_from_url(absolute_url)
-        if not title:
+        if not _is_clear_job_title(title):
             continue
         jobs.append(
             {
@@ -587,6 +616,23 @@ def _title_from_url(url: str) -> str:
     path = urlparse(url).path.rsplit("/", maxsplit=1)[-1]
     title = path.replace("-", " ").replace("_", " ").strip()
     return title.title()
+
+
+def _is_clear_job_title(title: str) -> bool:
+    normalized = _normalize_whitespace(title).lower()
+    if not normalized or normalized in GENERIC_JOB_TITLES:
+        return False
+
+    tokens = re.findall(r"[a-z0-9]+", normalized)
+    if not tokens:
+        return False
+
+    descriptive_tokens = [
+        token
+        for token in tokens
+        if token not in NON_DESCRIPTIVE_TITLE_TOKENS and re.search(r"[a-z]", token) is not None
+    ]
+    return any(len(token) >= 3 for token in descriptive_tokens)
 
 
 def _matched_role_fields(

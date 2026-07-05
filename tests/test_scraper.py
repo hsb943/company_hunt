@@ -623,6 +623,59 @@ class ScraperTests(unittest.TestCase):
             )
             self.assertEqual(catalog["jobs"][0]["extraction_method"], "visible_link")
 
+    def test_scrape_company_evidence_ignores_ats_links_without_a_clear_job_title(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            fetched_urls: list[str] = []
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <a href="https://jobs.ashbyhq.com/example/req-123">Apply now</a>
+                      </body>
+                    </html>
+                    """,
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: fetched_urls.append(url) or responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            detail = get_company_detail(catalog_path, "company-1")
+            self.assertEqual(detail["jobs"], [])
+            self.assertEqual(
+                fetched_urls,
+                [
+                    "https://example.ai",
+                    "https://example.ai/careers",
+                ],
+            )
+            careers_page = next(page for page in detail["scraped_pages"] if page["page_type"] == "careers")
+            self.assertEqual(careers_page["extraction_method"], "none")
+
     def test_scrape_company_evidence_keeps_vague_hiring_copy_as_evidence_only(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             catalog_path = Path(temp_dir) / "catalog.json"
