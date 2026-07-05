@@ -86,6 +86,16 @@ ATS_DOMAINS = (
     "www.ycombinator.com",
 )
 PAGE_FETCH_LIMIT = 10
+TARGET_ROLE_KEYWORDS = (
+    "ai platform",
+    "backend",
+    "inference",
+    "llm",
+    "ml infrastructure",
+    "ml platform",
+    "mlops",
+    "platform engineer",
+)
 
 
 def scrape_company_evidence(
@@ -381,6 +391,11 @@ def _upsert_job(
     now: str,
     source_page_url: str,
 ) -> JobRecord:
+    matched_role_fields = _matched_role_fields(
+        title=candidate["title"],
+        clean_description=candidate.get("clean_description"),
+        raw_description=candidate.get("raw_description"),
+    )
     for job in catalog["jobs"]:  # type: ignore[index]
         if job["company_id"] == company_id and job["title"] == candidate["title"] and job["url"] == candidate["url"]:
             job["last_seen_at"] = now
@@ -388,6 +403,7 @@ def _upsert_job(
             job["extraction_method"] = candidate["extraction_method"]
             job["raw_description"] = candidate.get("raw_description")
             job["clean_description"] = candidate.get("clean_description")
+            job["matched_role_fields"] = matched_role_fields
             return job
 
     job_record: JobRecord = {
@@ -398,7 +414,7 @@ def _upsert_job(
         "is_active": True,
         "last_seen_at": now,
         "extraction_method": candidate["extraction_method"],
-        "matched_role_fields": [],
+        "matched_role_fields": matched_role_fields,
         "raw_description": candidate.get("raw_description"),
         "clean_description": candidate.get("clean_description"),
         "source_page_url": source_page_url,
@@ -444,6 +460,11 @@ def _attach_job_detail(
                 job["title"] = parser.title
             job["raw_description"] = html
             job["clean_description"] = clean_text
+            job["matched_role_fields"] = _matched_role_fields(
+                title=job["title"],
+                clean_description=job["clean_description"],
+                raw_description=job["raw_description"],
+            )
             job["last_seen_at"] = now
             return
 
@@ -566,3 +587,23 @@ def _title_from_url(url: str) -> str:
     path = urlparse(url).path.rsplit("/", maxsplit=1)[-1]
     title = path.replace("-", " ").replace("_", " ").strip()
     return title.title()
+
+
+def _matched_role_fields(
+    title: str,
+    clean_description: str | None,
+    raw_description: str | None,
+) -> list[str]:
+    matched_fields: list[str] = []
+    if _contains_target_role_keyword(title):
+        matched_fields.append("title")
+    if clean_description is not None and _contains_target_role_keyword(clean_description):
+        matched_fields.append("clean_description")
+    elif raw_description is not None and _contains_target_role_keyword(raw_description):
+        matched_fields.append("raw_description")
+    return matched_fields
+
+
+def _contains_target_role_keyword(value: str) -> bool:
+    haystack = value.lower()
+    return any(keyword in haystack for keyword in TARGET_ROLE_KEYWORDS)

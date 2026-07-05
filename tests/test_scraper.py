@@ -92,6 +92,10 @@ class ScraperTests(unittest.TestCase):
                 catalog["jobs"][0]["extraction_method"],
                 "structured_data",
             )
+            self.assertEqual(
+                catalog["jobs"][0]["matched_role_fields"],
+                ["title", "clean_description"],
+            )
             careers_page = next(page for page in catalog["scraped_pages"] if page["page_type"] == "careers")
             self.assertEqual(careers_page["extraction_method"], "structured_data")
 
