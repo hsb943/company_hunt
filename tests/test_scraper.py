@@ -95,6 +95,94 @@ class ScraperTests(unittest.TestCase):
             careers_page = next(page for page in catalog["scraped_pages"] if page["page_type"] == "careers")
             self.assertEqual(careers_page["extraction_method"], "structured_data")
 
+    def test_scrape_company_evidence_extracts_embedded_json_jobs_from_careers_page(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Example AI</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head>
+                        <title>Careers</title>
+                        <script type="application/json">
+                          {
+                            "props": {
+                              "pageProps": {
+                                "jobs": [
+                                  {
+                                    "title": "Inference Engineer",
+                                    "url": "/jobs/inference-engineer",
+                                    "description": "Own model serving reliability"
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        </script>
+                      </head>
+                      <body>
+                        <a href="https://jobs.ashbyhq.com/example/req-123">Fallback ATS Job</a>
+                      </body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/jobs/inference-engineer": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Inference Engineer</title></head>
+                      <body>Own model serving reliability</body>
+                    </html>
+                    """,
+                },
+                "https://jobs.ashbyhq.com/example/req-123": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Fallback ATS Job</title></head>
+                      <body>Ignore this fallback role.</body>
+                    </html>
+                    """,
+                },
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+
+            catalog = load_catalog(catalog_path)
+            self.assertEqual(len(catalog["jobs"]), 1)
+            self.assertEqual(catalog["jobs"][0]["title"], "Inference Engineer")
+            self.assertEqual(
+                catalog["jobs"][0]["url"],
+                "https://example.ai/jobs/inference-engineer",
+            )
+            self.assertEqual(catalog["jobs"][0]["extraction_method"], "structured_data")
+            self.assertEqual(
+                catalog["jobs"][0]["clean_description"],
+                "Own model serving reliability",
+            )
+
     def test_scrape_company_evidence_stores_failed_fetches(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             catalog_path = Path(temp_dir) / "catalog.json"

@@ -252,10 +252,14 @@ def _find_page(catalog: CatalogRecord, company_id: str, url: str) -> ScrapedPage
 def _extract_structured_jobs(page_url: str, html: str) -> list[JobCandidate]:
     jobs: list[JobCandidate] = []
     for script_type, script_body in _parse_html(html).script_blocks:
-        if script_type != "application/ld+json":
+        if script_type == "application/ld+json":
+            for payload in _load_json_documents(script_body):
+                jobs.extend(_job_candidates_from_payload(page_url, payload))
+            continue
+        if script_type != "application/json":
             continue
         for payload in _load_json_documents(script_body):
-            jobs.extend(_job_candidates_from_payload(page_url, payload))
+            jobs.extend(_embedded_job_candidates_from_payload(page_url, payload, ()))
     return jobs
 
 
@@ -303,6 +307,71 @@ def _job_candidates_from_payload(page_url: str, payload: object) -> list[JobCand
             return _job_candidates_from_payload(page_url, graph)
 
     return []
+
+
+def _embedded_job_candidates_from_payload(
+    page_url: str,
+    payload: object,
+    path: tuple[str, ...],
+) -> list[JobCandidate]:
+    if isinstance(payload, list):
+        jobs: list[JobCandidate] = []
+        for item in payload:
+            jobs.extend(_embedded_job_candidates_from_payload(page_url, item, path))
+        return jobs
+
+    if not isinstance(payload, dict):
+        return []
+
+    payload_dict = cast(dict[str, object], payload)
+    candidate = _embedded_job_candidate_from_dict(page_url, payload_dict, path)
+    if candidate is not None:
+        return [candidate]
+
+    jobs: list[JobCandidate] = []
+    for key, value in payload_dict.items():
+        jobs.extend(_embedded_job_candidates_from_payload(page_url, value, path + (key.lower(),)))
+    return jobs
+
+
+def _embedded_job_candidate_from_dict(
+    page_url: str,
+    payload_dict: dict[str, object],
+    path: tuple[str, ...],
+) -> JobCandidate | None:
+    title = payload_dict.get("title")
+    if not isinstance(title, str) or not title.strip():
+        alternate_title = payload_dict.get("name")
+        if not isinstance(alternate_title, str) or not alternate_title.strip():
+            return None
+        title = alternate_title
+
+    raw_url = (
+        payload_dict.get("url")
+        or payload_dict.get("absolute_url")
+        or payload_dict.get("absoluteUrl")
+        or payload_dict.get("jobUrl")
+        or payload_dict.get("path")
+    )
+    url = _absolute_url(page_url, raw_url)
+    if url is None:
+        return None
+
+    path_haystack = " ".join(path)
+    url_haystack = url.lower()
+    if not any(token in path_haystack for token in ("job", "opening", "role", "position", "career")) and not any(
+        token in url_haystack for token in ("/job", "/jobs", "/career", "/careers", "/role", "/roles", "/position")
+    ):
+        return None
+
+    description = payload_dict.get("description")
+    return {
+        "title": title.strip(),
+        "url": url,
+        "extraction_method": "structured_data",
+        "raw_description": description if isinstance(description, str) else None,
+        "clean_description": _normalize_whitespace(description) if isinstance(description, str) else None,
+    }
 
 
 def _upsert_job(
