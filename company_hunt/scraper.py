@@ -144,6 +144,11 @@ def scrape_company_evidence(
             candidates = _extract_job_candidates(url, html, parser)
             if candidates:
                 page_record["extraction_method"] = candidates[0]["extraction_method"]
+            _mark_jobs_inactive_for_source(
+                catalog=catalog,
+                company_id=company["id"],
+                source_page_url=url,
+            )
             for candidate in candidates:
                 job_record = _upsert_job(
                     catalog=catalog,
@@ -324,6 +329,16 @@ def _upsert_job(
     }
     catalog["jobs"].append(job_record)
     return job_record
+
+
+def _mark_jobs_inactive_for_source(
+    catalog: CatalogRecord,
+    company_id: str,
+    source_page_url: str,
+) -> None:
+    for job in catalog["jobs"]:  # type: ignore[index]
+        if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
+            job["is_active"] = False
 
 
 def _attach_job_detail(

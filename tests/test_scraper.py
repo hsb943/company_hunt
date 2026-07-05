@@ -255,6 +255,83 @@ class ScraperTests(unittest.TestCase):
             self.assertEqual(len(catalog["scraped_pages"]), 3)
             self.assertEqual(len(first_summary["extracted_job_ids"]), 1)
 
+    def test_scrape_company_evidence_marks_missing_jobs_inactive_when_careers_page_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            company: CompanyRecord = {
+                "id": "company-1",
+                "name": "Example AI",
+                "website_url": "https://example.ai",
+                "careers_url": "https://example.ai/careers",
+            }
+            catalog: CatalogRecord = {"companies": [company], "scraped_pages": [], "jobs": []}
+            save_catalog(
+                catalog_path,
+                catalog,
+            )
+
+            first_responses: dict[str, FetchResponse] = {
+                "https://example.ai": {
+                    "status": 200,
+                    "html": "<html><head><title>Home</title></head><body></body></html>",
+                },
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <a href="/jobs/platform-engineer">Platform Engineer</a>
+                        <a href="/jobs/ml-engineer">ML Engineer</a>
+                      </body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/jobs/platform-engineer": {
+                    "status": 200,
+                    "html": "<html><head><title>Platform Engineer</title></head><body>Build systems.</body></html>",
+                },
+                "https://example.ai/jobs/ml-engineer": {
+                    "status": 200,
+                    "html": "<html><head><title>ML Engineer</title></head><body>Train models.</body></html>",
+                },
+            }
+            second_responses: dict[str, FetchResponse] = {
+                "https://example.ai": first_responses["https://example.ai"],
+                "https://example.ai/careers": {
+                    "status": 200,
+                    "html": """
+                    <html>
+                      <head><title>Careers</title></head>
+                      <body>
+                        <a href="/jobs/platform-engineer">Platform Engineer</a>
+                      </body>
+                    </html>
+                    """,
+                },
+                "https://example.ai/jobs/platform-engineer": first_responses["https://example.ai/jobs/platform-engineer"],
+            }
+
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: first_responses[url],
+                now="2026-07-05T00:00:00Z",
+            )
+            scrape_company_evidence(
+                company=company,
+                catalog_path=catalog_path,
+                fetcher=lambda url: second_responses[url],
+                now="2026-07-06T00:00:00Z",
+            )
+
+            catalog = load_catalog(catalog_path)
+            jobs_by_title = {job["title"]: job for job in catalog["jobs"]}
+            self.assertTrue(jobs_by_title["Platform Engineer"]["is_active"])
+            self.assertEqual(jobs_by_title["Platform Engineer"]["last_seen_at"], "2026-07-06T00:00:00Z")
+            self.assertFalse(jobs_by_title["ML Engineer"]["is_active"])
+            self.assertEqual(jobs_by_title["ML Engineer"]["last_seen_at"], "2026-07-05T00:00:00Z")
+
     def test_scrape_company_evidence_limits_scope_and_prefers_ats_links(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             catalog_path = Path(temp_dir) / "catalog.json"
