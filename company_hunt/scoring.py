@@ -11,6 +11,7 @@ from company_hunt.models import (
     ContactKind,
     FundingEventRecord,
     JobRecord,
+    ReviewRecord,
     ScoreBreakdown,
     TopCompanyRow,
 )
@@ -67,6 +68,8 @@ OUTREACH_SCORES: dict[ContactKind, int] = {
     "recruiter": 3,
     "general": 2,
 }
+STRONG_ROLE_FIT_THRESHOLD = 24
+STRONG_HIRING_SIGNAL_THRESHOLD = 18
 
 
 def compute_company_scores(
@@ -110,23 +113,7 @@ def build_top_companies_dashboard_rows(
         company = companies_by_id.get(score["company_id"])
         if company is None:
             continue
-        review = reviews_by_company.get(score["company_id"])
-        rows.append(
-            {
-                "rank": rank,
-                "company_id": company["id"],
-                "company_name": company["name"],
-                "priority_score": score["priority_score"],
-                "funding_stage": score["funding_stage"],
-                "funding_date": score["funding_date"],
-                "location": company.get("location"),
-                "hiring_signal_summary": score["hiring_signal_summary"],
-                "best_role": score["best_role"],
-                "matched_keywords": list(score["matched_keywords"]),
-                "review_status": review["status"] if review is not None else "unreviewed",
-                "primary_action": review.get("primary_action") if review is not None else None,
-            }
-        )
+        rows.append(_build_top_company_row(rank, company, score, reviews_by_company))
     return rows
 
 
@@ -137,26 +124,8 @@ def _build_score_record(
     scoring_version: str,
 ) -> CompanyScoreRecord:
     company_id = company["id"]
-    active_jobs = [
-        job
-        for job in catalog["jobs"]
-        if job["company_id"] == company_id and job["is_active"]
-    ]
-    company_pages = [
-        page
-        for page in catalog["scraped_pages"]
-        if page["company_id"] == company_id and page["clean_text"] is not None
-    ]
-    company_text = " ".join(
-        filter(
-            None,
-            [
-                company.get("description"),
-                *(page["clean_text"] for page in company_pages if page["clean_text"]),
-                *(_job_text(job) for job in active_jobs),
-            ],
-        )
-    )
+    active_jobs = _active_jobs_for_company(catalog, company_id)
+    company_text = _company_search_text(catalog, company, active_jobs)
     latest_funding = _latest_funding_event(catalog, company_id)
 
     role_fit, hiring_signal, best_role, hiring_summary = _role_and_hiring_scores(active_jobs, company_text)
@@ -203,19 +172,18 @@ def _build_score_record(
 
 
 def _role_and_hiring_scores(active_jobs: list[JobRecord], company_text: str) -> tuple[int, int, str | None, str]:
-    for job in active_jobs:
-        title = job["title"].lower()
-        description = (job["clean_description"] or "").lower()
-        title_and_description = f"{title} {description}"
-        if _contains_any(title_and_description, EXACT_ROLE_KEYWORDS):
+    job_search_texts = [
+        (job, _lowered_job_text(job))
+        for job in active_jobs
+    ]
+
+    for job, search_text in job_search_texts:
+        if _contains_any(search_text, EXACT_ROLE_KEYWORDS):
             return 35, 25, job["title"], "exact target role"
 
-    for job in active_jobs:
-        title = job["title"].lower()
-        description = (job["clean_description"] or "").lower()
-        title_and_description = f"{title} {description}"
-        if _contains_any(title_and_description, ADJACENT_ROLE_KEYWORDS) and _contains_any(
-            title_and_description,
+    for job, search_text in job_search_texts:
+        if _contains_any(search_text, ADJACENT_ROLE_KEYWORDS) and _contains_any(
+            search_text,
             STRONG_INFRA_KEYWORDS,
         ):
             return 24, 18, job["title"], "adjacent infra role"
@@ -265,7 +233,7 @@ def _stage_fit_score(
     company_text: str,
 ) -> int:
     if latest_funding is None:
-        return 6 if role_fit >= 24 or hiring_signal >= 18 else 4
+        return 6 if _has_strong_signal(role_fit, hiring_signal) else 4
 
     stage = latest_funding["stage"].strip().lower()
     if stage == "series a":
@@ -275,16 +243,69 @@ def _stage_fit_score(
     if stage == "series b":
         return 8
     if stage == "pre-seed":
-        return 7 if role_fit >= 24 or hiring_signal >= 18 else 4
+        return 7 if _has_strong_signal(role_fit, hiring_signal) else 4
     if stage.startswith("series c"):
         if role_fit == 35 or _contains_any(company_text.lower(), REMOTE_SIGNAL_KEYWORDS):
             return 6
         return 3
     if stage in {"unknown", ""}:
-        return 6 if role_fit >= 24 or hiring_signal >= 18 else 4
+        return 6 if _has_strong_signal(role_fit, hiring_signal) else 4
     if stage in {"public", "acquired"}:
         return 0
     return 4
+
+
+def _build_top_company_row(
+    rank: int,
+    company: CompanyRecord,
+    score: CompanyScoreRecord,
+    reviews_by_company: dict[str, ReviewRecord],
+) -> TopCompanyRow:
+    review = reviews_by_company.get(score["company_id"])
+    review_status = "unreviewed" if review is None else review["status"]
+    primary_action = None if review is None else review.get("primary_action")
+
+    return {
+        "rank": rank,
+        "company_id": company["id"],
+        "company_name": company["name"],
+        "priority_score": score["priority_score"],
+        "funding_stage": score["funding_stage"],
+        "funding_date": score["funding_date"],
+        "location": company.get("location"),
+        "hiring_signal_summary": score["hiring_signal_summary"],
+        "best_role": score["best_role"],
+        "matched_keywords": list(score["matched_keywords"]),
+        "review_status": review_status,
+        "primary_action": primary_action,
+    }
+
+
+def _active_jobs_for_company(catalog: CatalogRecord, company_id: str) -> list[JobRecord]:
+    return [
+        job
+        for job in catalog["jobs"]
+        if job["company_id"] == company_id and job["is_active"]
+    ]
+
+
+def _company_search_text(
+    catalog: CatalogRecord,
+    company: CompanyRecord,
+    active_jobs: list[JobRecord],
+) -> str:
+    company_id = company["id"]
+    page_texts = [
+        page["clean_text"]
+        for page in catalog["scraped_pages"]
+        if page["company_id"] == company_id and page["clean_text"]
+    ]
+    parts = [
+        company.get("description"),
+        *page_texts,
+        *(_job_text(job) for job in active_jobs),
+    ]
+    return " ".join(filter(None, parts))
 
 
 def _outreachability_score(catalog: CatalogRecord, company_id: str) -> int:
@@ -317,8 +338,19 @@ def _job_text(job: JobRecord) -> str:
     return " ".join(filter(None, [job["title"], job["clean_description"]]))
 
 
+def _lowered_job_text(job: JobRecord) -> str:
+    return _job_text(job).lower()
+
+
 def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
     return any(keyword in text for keyword in keywords)
+
+
+def _has_strong_signal(role_fit: int, hiring_signal: int) -> bool:
+    return (
+        role_fit >= STRONG_ROLE_FIT_THRESHOLD
+        or hiring_signal >= STRONG_HIRING_SIGNAL_THRESHOLD
+    )
 
 
 def _ranked_keywords(text: str) -> list[str]:
