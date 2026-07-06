@@ -9,6 +9,7 @@ from company_hunt.models import (
     CompanyRecord,
     CompanyScoreRecord,
     ContactKind,
+    ContactRecord,
     FundingEventRecord,
     JobRecord,
     ReviewRecord,
@@ -62,12 +63,24 @@ GENERIC_TECH_KEYWORDS = ("aws", "docker", "python")
 REMOTE_SIGNAL_KEYWORDS = ("distributed team", "global hiring", "remote", "remote-first")
 OUTREACH_SCORES: dict[ContactKind, int] = {
     "founder": 5,
-    "cto": 5,
+    "cto": 4,
     "engineering_leader": 4,
     "hiring_manager": 4,
     "recruiter": 3,
     "general": 2,
 }
+TECHNICAL_CONTACT_KEYWORDS = (
+    "ai",
+    "backend",
+    "cto",
+    "engineering",
+    "inference",
+    "infrastructure",
+    "machine learning",
+    "ml",
+    "mlops",
+    "platform",
+)
 STRONG_ROLE_FIT_THRESHOLD = 24
 STRONG_HIRING_SIGNAL_THRESHOLD = 18
 
@@ -310,7 +323,7 @@ def _company_search_text(
 
 def _outreachability_score(catalog: CatalogRecord, company_id: str) -> int:
     contact_scores = [
-        OUTREACH_SCORES[contact["kind"]]
+        _contact_outreachability_score(contact)
         for contact in catalog.get("contacts", [])
         if contact["company_id"] == company_id
     ]
@@ -344,6 +357,38 @@ def _lowered_job_text(job: JobRecord) -> str:
 
 def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
     return any(keyword in text for keyword in keywords)
+
+
+def _contact_outreachability_score(contact: ContactRecord) -> int:
+    if not _contact_has_usable_path(contact):
+        return 0
+
+    if _is_relevant_technical_contact(contact):
+        return 5
+
+    return OUTREACH_SCORES[contact["kind"]]
+
+
+def _contact_has_usable_path(contact: ContactRecord) -> bool:
+    email = contact.get("email")
+    profile_urls = contact.get("profile_urls", [])
+
+    if email:
+        return True
+    if contact["contact_type"] == "person":
+        return len(profile_urls) > 0
+    return bool(contact["source_url"])
+
+
+def _is_relevant_technical_contact(contact: ContactRecord) -> bool:
+    if contact["kind"] in {"cto", "engineering_leader"}:
+        return _contact_has_usable_path(contact)
+
+    if contact["kind"] not in {"founder", "hiring_manager"}:
+        return False
+
+    role_title = contact["role_title"].lower()
+    return _contains_any(role_title, TECHNICAL_CONTACT_KEYWORDS)
 
 
 def _has_strong_signal(role_fit: int, hiring_signal: int) -> bool:
