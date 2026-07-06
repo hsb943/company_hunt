@@ -11,6 +11,88 @@ from company_hunt.storage import load_catalog, save_catalog
 
 
 class ReviewWorkflowTests(unittest.TestCase):
+    def test_build_top_companies_dashboard_rows_can_include_handled_companies(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            catalog_path = Path(temp_dir) / "catalog.json"
+            catalog: CatalogRecord = {
+                "companies": [
+                    {
+                        "id": "company-1",
+                        "name": "Open Prospect",
+                        "website_url": "https://open.example",
+                        "careers_url": None,
+                    },
+                    {
+                        "id": "company-2",
+                        "name": "Handled Prospect",
+                        "website_url": "https://handled.example",
+                        "careers_url": None,
+                    },
+                ],
+                "scraped_pages": [],
+                "jobs": [],
+                "funding_events": [],
+                "contacts": [],
+                "company_scores": [
+                    {
+                        "id": "score-1",
+                        "company_id": "company-1",
+                        "scoring_version": "issue-6-v1",
+                        "computed_at": "2026-07-06T00:00:00Z",
+                        "priority_score": 99,
+                        "breakdown": {
+                            "role_fit": 35,
+                            "hiring_signal": 25,
+                            "funding_timing": 15,
+                            "technical_stack": 10,
+                            "stage_fit": 10,
+                            "outreachability": 4,
+                        },
+                        "best_role": "ML Platform Engineer",
+                        "hiring_signal_summary": "exact target role",
+                        "matched_keywords": ["kubernetes", "vllm"],
+                        "funding_stage": "Series A",
+                        "funding_date": "2026-07-01",
+                    },
+                    {
+                        "id": "score-2",
+                        "company_id": "company-2",
+                        "scoring_version": "issue-6-v1",
+                        "computed_at": "2026-07-06T00:00:00Z",
+                        "priority_score": 98,
+                        "breakdown": {
+                            "role_fit": 24,
+                            "hiring_signal": 18,
+                            "funding_timing": 15,
+                            "technical_stack": 10,
+                            "stage_fit": 9,
+                            "outreachability": 3,
+                        },
+                        "best_role": "Platform Engineer",
+                        "hiring_signal_summary": "adjacent infra role",
+                        "matched_keywords": ["inference", "vllm"],
+                        "funding_stage": "Seed",
+                        "funding_date": "2026-07-01",
+                    },
+                ],
+                "reviews": [
+                    {"company_id": "company-2", "status": "applied"},
+                ],
+                "company_analysis": [],
+            }
+            save_catalog(catalog_path, catalog)
+
+            rows = build_top_companies_dashboard_rows(
+                catalog_path=catalog_path,
+                limit=25,
+                include_handled=True,
+            )
+
+            self.assertEqual(
+                [row["company_id"] for row in rows],
+                ["company-1", "company-2"],
+            )
+
     def test_upsert_company_review_persists_full_review_fields(self) -> None:
         from company_hunt.review import upsert_company_review
 

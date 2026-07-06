@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping, cast
+from typing import Any, Callable, Mapping, TypeVar, cast
 
 from company_hunt.models import (
     CatalogRecord,
@@ -25,6 +25,7 @@ ALLOWED_REVIEW_STATUSES = set(REVIEW_STATUSES)
 ALLOWED_REVIEW_INTEREST_LEVELS = set(REVIEW_INTEREST_LEVELS)
 REQUIRED_CONTACT_FIELDS = ("id", "company_id", "kind", "name", "role_title", "source_url")
 REQUIRED_REVIEW_FIELDS = ("company_id", "status")
+CatalogRecordType = TypeVar("CatalogRecordType")
 
 
 def create_empty_catalog() -> CatalogRecord:
@@ -83,25 +84,26 @@ def _catalog_list(raw_catalog: Mapping[str, Any], field: str) -> list[Any]:
 
 
 def _catalog_contacts(raw_catalog: Mapping[str, Any]) -> list[ContactRecord]:
-    contacts: list[ContactRecord] = []
-    for raw_contact in _catalog_list(raw_catalog, "contacts"):
-        if not isinstance(raw_contact, dict):
-            continue
-        normalized = _normalize_contact(raw_contact)
-        if normalized is not None:
-            contacts.append(normalized)
-    return contacts
+    return _normalized_catalog_records(raw_catalog, "contacts", _normalize_contact)
 
 
 def _catalog_reviews(raw_catalog: Mapping[str, Any]) -> list[ReviewRecord]:
-    reviews: list[ReviewRecord] = []
-    for raw_review in _catalog_list(raw_catalog, "reviews"):
-        if not isinstance(raw_review, dict):
+    return _normalized_catalog_records(raw_catalog, "reviews", _normalize_review)
+
+
+def _normalized_catalog_records(
+    raw_catalog: Mapping[str, Any],
+    field: str,
+    normalize_record: Callable[[dict[str, Any]], CatalogRecordType | None],
+) -> list[CatalogRecordType]:
+    normalized_records: list[CatalogRecordType] = []
+    for raw_record in _catalog_list(raw_catalog, field):
+        if not isinstance(raw_record, dict):
             continue
-        normalized = _normalize_review(raw_review)
-        if normalized is not None:
-            reviews.append(normalized)
-    return reviews
+        normalized_record = normalize_record(raw_record)
+        if normalized_record is not None:
+            normalized_records.append(normalized_record)
+    return normalized_records
 
 
 def _normalize_contact(raw_contact: dict[str, Any]) -> ContactRecord | None:
@@ -199,8 +201,8 @@ def _normalize_review(raw_review: dict[str, Any]) -> ReviewRecord | None:
     return normalized_review
 
 
-def _has_required_string_fields(raw_contact: Mapping[str, Any], fields: tuple[str, ...]) -> bool:
-    return all(_required_string(raw_contact, field) is not None for field in fields)
+def _has_required_string_fields(raw_record: Mapping[str, Any], fields: tuple[str, ...]) -> bool:
+    return all(_required_string(raw_record, field) is not None for field in fields)
 
 
 def _is_non_empty_string(value: Any) -> bool:

@@ -18,8 +18,6 @@ def upsert_company_review(
     catalog = load_catalog(catalog_path)
     _ensure_company_exists(catalog["companies"], company_id)
 
-    reviews = catalog.setdefault("reviews", [])
-    review_index = _review_index(reviews, company_id)
     review = _build_review_record(
         company_id=company_id,
         status=status,
@@ -28,11 +26,7 @@ def upsert_company_review(
         next_action=next_action,
         next_action_date=next_action_date,
     )
-
-    if review_index is None:
-        reviews.append(review)
-    else:
-        reviews[review_index] = review
+    _upsert_review(catalog.setdefault("reviews", []), review)
 
     save_catalog(catalog_path, catalog)
     return review
@@ -44,7 +38,15 @@ def _ensure_company_exists(companies: list[CompanyRecord], company_id: str) -> N
     raise ValueError(f"Unknown company id: {company_id}")
 
 
-def _review_index(reviews: list[ReviewRecord], company_id: str) -> int | None:
+def _upsert_review(reviews: list[ReviewRecord], review: ReviewRecord) -> None:
+    review_index = _find_review_index(reviews, review["company_id"])
+    if review_index is None:
+        reviews.append(review)
+        return
+    reviews[review_index] = review
+
+
+def _find_review_index(reviews: list[ReviewRecord], company_id: str) -> int | None:
     for index, review in enumerate(reviews):
         if review["company_id"] == company_id:
             return index

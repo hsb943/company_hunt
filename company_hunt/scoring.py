@@ -123,26 +123,26 @@ def build_top_companies_dashboard_rows(
     include_handled: bool = False,
 ) -> list[TopCompanyRow]:
     catalog = load_catalog(catalog_path)
+    latest_scores = _latest_score_by_company(catalog)
     companies_by_id = {company["id"]: company for company in catalog["companies"]}
     reviews_by_company = {
         review["company_id"]: review for review in catalog.get("reviews", [])
     }
     ranked_scores = sorted(
-        _latest_score_by_company(catalog).values(),
+        latest_scores.values(),
         key=lambda score: (-score["priority_score"], score["company_id"]),
     )
     visible_scores = [
-        score
+        (score, reviews_by_company.get(score["company_id"]))
         for score in ranked_scores
-        if _is_visible_dashboard_score(
-            score,
-            reviews_by_company=reviews_by_company,
-            include_handled=include_handled,
+        if _is_visible_dashboard_review(
+            reviews_by_company.get(score["company_id"]),
+            include_handled,
         )
     ]
 
     rows: list[TopCompanyRow] = []
-    for rank, score in enumerate(visible_scores[:limit], start=1):
+    for rank, (score, review) in enumerate(visible_scores[:limit], start=1):
         company = companies_by_id.get(score["company_id"])
         if company is None:
             continue
@@ -151,7 +151,7 @@ def build_top_companies_dashboard_rows(
                 rank,
                 company,
                 score,
-                reviews_by_company.get(score["company_id"]),
+                review,
             )
         )
     return rows
@@ -458,14 +458,12 @@ def _latest_score_by_company(catalog: CatalogRecord) -> dict[str, CompanyScoreRe
     return latest_scores
 
 
-def _is_visible_dashboard_score(
-    score: CompanyScoreRecord,
-    reviews_by_company: dict[str, ReviewRecord],
+def _is_visible_dashboard_review(
+    review: ReviewRecord | None,
     include_handled: bool,
 ) -> bool:
     if include_handled:
         return True
-    review = reviews_by_company.get(score["company_id"])
     return review is None or review["status"] not in HANDLED_REVIEW_STATUSES
 
 
