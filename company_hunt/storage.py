@@ -7,7 +7,16 @@ from company_hunt.models import CatalogRecord
 
 
 def create_empty_catalog() -> CatalogRecord:
-    return {"companies": [], "scraped_pages": [], "jobs": []}
+    return {
+        "companies": [],
+        "scraped_pages": [],
+        "jobs": [],
+        "funding_events": [],
+        "contacts": [],
+        "company_scores": [],
+        "reviews": [],
+        "company_analysis": [],
+    }
 
 
 def load_catalog(catalog_path: Path) -> CatalogRecord:
@@ -21,6 +30,11 @@ def load_catalog(catalog_path: Path) -> CatalogRecord:
         "companies": list(raw_catalog.get("companies", [])),
         "scraped_pages": list(raw_catalog.get("scraped_pages", [])),
         "jobs": list(raw_catalog.get("jobs", [])),
+        "funding_events": list(raw_catalog.get("funding_events", [])),
+        "contacts": list(raw_catalog.get("contacts", [])),
+        "company_scores": list(raw_catalog.get("company_scores", [])),
+        "reviews": list(raw_catalog.get("reviews", [])),
+        "company_analysis": list(raw_catalog.get("company_analysis", [])),
     }
 
 

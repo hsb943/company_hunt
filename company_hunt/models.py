@@ -54,6 +54,7 @@ class CatalogRecord(TypedDict):
     contacts: NotRequired[list["ContactRecord"]]
     company_scores: NotRequired[list["CompanyScoreRecord"]]
     reviews: NotRequired[list["ReviewRecord"]]
+    company_analysis: NotRequired[list["CompanyAnalysisRecord"]]
 
 
 class FetchResponse(TypedDict, total=False):
@@ -70,8 +71,10 @@ class ScrapeSummary(TypedDict):
 
 class CompanyDetail(TypedDict):
     company: CompanyRecord
+    funding_events: list["FundingEventRecord"]
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
+    latest_analysis: "CompanyAnalysisRecord | None"
 
 
 class JobCandidate(TypedDict):
@@ -97,9 +100,13 @@ ReviewStatus = Literal[
 class FundingEventRecord(TypedDict):
     id: str
     company_id: str
-    stage: str
+    source: NotRequired[str]
+    title: NotRequired[str]
+    stage: NotRequired[str | None]
     announced_at: NotRequired[str | None]
     funded_at: NotRequired[str | None]
+    url: NotRequired[str | None]
+    summary: NotRequired[str | None]
 
 
 class ContactRecord(TypedDict):
@@ -152,3 +159,28 @@ class TopCompanyRow(TypedDict):
     matched_keywords: list[str]
     review_status: ReviewStatus
     primary_action: str | None
+class AnalysisEvidenceReference(TypedDict):
+    record_type: Literal["company", "funding_event", "scraped_page", "job"]
+    record_id: str
+    url: str | None
+    note: str
+
+
+class CompanyAnalysisRecord(TypedDict):
+    id: str
+    company_id: str
+    generated_at: str
+    model_name: str
+    prompt_version: str
+    input_snapshot_hash: str
+    summary: str
+    category: str
+    subcategory: str
+    ai_infra_relevance: str
+    role_fit_summary: str
+    why_relevant: list[str]
+    why_not_relevant: list[str]
+    best_role_angle: str
+    outreach_angle: str
+    confidence: str
+    evidence_references: list[AnalysisEvidenceReference]
