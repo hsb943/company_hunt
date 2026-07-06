@@ -17,17 +17,12 @@ from company_hunt.storage import load_catalog
 def get_company_detail(catalog_path: Path, company_id: str) -> CompanyDetail:
     catalog = load_catalog(catalog_path)
     company = _find_company(catalog, company_id)
-
-    funding_events = _company_funding_events(catalog, company_id)
-    scraped_pages = _company_scraped_pages(catalog, company_id)
-    jobs = _company_jobs(catalog, company_id)
-    latest_analysis = _latest_company_analysis(catalog, company_id)
     return {
         "company": company,
-        "funding_events": funding_events,
-        "scraped_pages": scraped_pages,
-        "jobs": jobs,
-        "latest_analysis": latest_analysis,
+        "funding_events": _company_funding_events(catalog, company_id),
+        "scraped_pages": _company_scraped_pages(catalog, company_id),
+        "jobs": _company_jobs(catalog, company_id),
+        "latest_analysis": _latest_company_analysis(catalog, company_id),
     }
 
 
@@ -60,8 +55,8 @@ def _company_funding_events(catalog: CatalogRecord, company_id: str) -> list[Fun
 
 
 def _latest_company_analysis(catalog: CatalogRecord, company_id: str) -> CompanyAnalysisRecord | None:
-    matching = [analysis for analysis in catalog.get("company_analysis", []) if analysis["company_id"] == company_id]
-    if not matching:
-        return None
-
-    return max(matching, key=lambda analysis: (analysis["generated_at"], analysis["id"]))
+    return max(
+        (analysis for analysis in catalog.get("company_analysis", []) if analysis["company_id"] == company_id),
+        key=lambda analysis: (analysis["generated_at"], analysis["id"]),
+        default=None,
+    )

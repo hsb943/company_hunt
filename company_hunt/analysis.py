@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, TypedDict
 from uuid import uuid4
 
-from company_hunt.detail import _company_jobs, _company_scraped_pages, _find_company
+from company_hunt.detail import _company_funding_events, _company_jobs, _company_scraped_pages, _find_company
 from company_hunt.models import (
     AnalysisEvidenceReference,
     CatalogRecord,
@@ -55,6 +55,10 @@ class _AnalysisPayload(TypedDict):
 
 def build_company_analysis_snapshot(catalog_path: Path, company_id: str) -> CompanyAnalysisSnapshot:
     catalog = load_catalog(catalog_path)
+    return _build_company_analysis_snapshot(catalog, company_id)
+
+
+def _build_company_analysis_snapshot(catalog: CatalogRecord, company_id: str) -> CompanyAnalysisSnapshot:
     company = _find_company(catalog, company_id)
     funding_events = _company_funding_events(catalog, company_id)
     scraped_pages = _company_scraped_pages(catalog, company_id)
@@ -81,7 +85,7 @@ def generate_company_analysis(
     client: _OpenAIClient | None = None,
 ) -> CompanyAnalysisRecord:
     catalog = load_catalog(catalog_path)
-    snapshot = build_company_analysis_snapshot(catalog_path, company_id)
+    snapshot = _build_company_analysis_snapshot(catalog, company_id)
     snapshot_hash = hash_company_analysis_snapshot(snapshot)
 
     existing = _find_matching_analysis(catalog, company_id, model_name, prompt_version, snapshot_hash)
@@ -94,36 +98,46 @@ def generate_company_analysis(
         prompt_version=prompt_version,
         snapshot=snapshot,
     )
-    evidence_references = analysis_payload["evidence_references"]
-    record: CompanyAnalysisRecord = {
+    record = _build_company_analysis_record(
+        company_id=company_id,
+        now=now,
+        model_name=model_name,
+        prompt_version=prompt_version,
+        snapshot_hash=snapshot_hash,
+        analysis_payload=analysis_payload,
+    )
+    catalog.setdefault("company_analysis", []).append(record)
+    save_catalog(catalog_path, catalog)
+    return record
+
+
+def _build_company_analysis_record(
+    company_id: str,
+    now: str,
+    model_name: str,
+    prompt_version: str,
+    snapshot_hash: str,
+    analysis_payload: _AnalysisPayload,
+) -> CompanyAnalysisRecord:
+    return {
         "id": str(uuid4()),
         "company_id": company_id,
         "generated_at": now,
         "model_name": model_name,
         "prompt_version": prompt_version,
         "input_snapshot_hash": snapshot_hash,
-        "summary": str(analysis_payload["summary"]),
-        "category": str(analysis_payload["category"]),
-        "subcategory": str(analysis_payload["subcategory"]),
-        "ai_infra_relevance": str(analysis_payload["ai_infra_relevance"]),
-        "role_fit_summary": str(analysis_payload["role_fit_summary"]),
+        "summary": analysis_payload["summary"],
+        "category": analysis_payload["category"],
+        "subcategory": analysis_payload["subcategory"],
+        "ai_infra_relevance": analysis_payload["ai_infra_relevance"],
+        "role_fit_summary": analysis_payload["role_fit_summary"],
         "why_relevant": analysis_payload["why_relevant"],
         "why_not_relevant": analysis_payload["why_not_relevant"],
-        "best_role_angle": str(analysis_payload["best_role_angle"]),
-        "outreach_angle": str(analysis_payload["outreach_angle"]),
-        "confidence": str(analysis_payload["confidence"]),
-        "evidence_references": evidence_references,
+        "best_role_angle": analysis_payload["best_role_angle"],
+        "outreach_angle": analysis_payload["outreach_angle"],
+        "confidence": analysis_payload["confidence"],
+        "evidence_references": analysis_payload["evidence_references"],
     }
-    catalog.setdefault("company_analysis", []).append(record)
-    save_catalog(catalog_path, catalog)
-    return record
-
-
-def _company_funding_events(catalog: CatalogRecord, company_id: str) -> list[FundingEventRecord]:
-    return sorted(
-        (event for event in catalog.get("funding_events", []) if event["company_id"] == company_id),
-        key=lambda event: (event["announced_at"] or "", event["id"]),
-    )
 
 
 def _find_matching_analysis(
@@ -158,9 +172,7 @@ def _request_company_analysis(
     output_text = response.output_text
     if not isinstance(output_text, str) or not output_text.strip():
         raise ValueError("OpenAI analysis response did not include output_text")
-    payload = json.loads(output_text)
-    if not isinstance(payload, dict):
-        raise ValueError("OpenAI analysis response must be a JSON object")
+    payload = _parse_analysis_payload(output_text)
 
     return {
         "summary": _require_string(payload, "summary"),
@@ -175,6 +187,13 @@ def _request_company_analysis(
         "confidence": _require_string(payload, "confidence"),
         "evidence_references": _require_evidence_references(payload, "evidence_references"),
     }
+
+
+def _parse_analysis_payload(output_text: str) -> dict[str, Any]:
+    payload = json.loads(output_text)
+    if not isinstance(payload, dict):
+        raise ValueError("OpenAI analysis response must be a JSON object")
+    return payload
 
 
 def _analysis_instructions(prompt_version: str) -> str:
