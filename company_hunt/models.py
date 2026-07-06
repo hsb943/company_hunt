@@ -48,6 +48,8 @@ class CatalogRecord(TypedDict):
     companies: list[CompanyRecord]
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
+    funding_events: NotRequired[list["FundingEventRecord"]]
+    company_analysis: NotRequired[list["CompanyAnalysisRecord"]]
 
 
 class FetchResponse(TypedDict, total=False):
@@ -64,8 +66,10 @@ class ScrapeSummary(TypedDict):
 
 class CompanyDetail(TypedDict):
     company: CompanyRecord
+    funding_events: list["FundingEventRecord"]
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
+    latest_analysis: "CompanyAnalysisRecord | None"
 
 
 class JobCandidate(TypedDict):
@@ -74,3 +78,41 @@ class JobCandidate(TypedDict):
     extraction_method: ExtractionMethod
     raw_description: NotRequired[str | None]
     clean_description: NotRequired[str | None]
+
+
+class FundingEventRecord(TypedDict):
+    id: str
+    company_id: str
+    source: str
+    title: str
+    stage: str | None
+    announced_at: str | None
+    url: str | None
+    summary: str | None
+
+
+class AnalysisEvidenceReference(TypedDict):
+    record_type: Literal["company", "funding_event", "scraped_page", "job"]
+    record_id: str
+    url: str | None
+    note: str
+
+
+class CompanyAnalysisRecord(TypedDict):
+    id: str
+    company_id: str
+    generated_at: str
+    model_name: str
+    prompt_version: str
+    input_snapshot_hash: str
+    summary: str
+    category: str
+    subcategory: str
+    ai_infra_relevance: str
+    role_fit_summary: str
+    why_relevant: list[str]
+    why_not_relevant: list[str]
+    best_role_angle: str
+    outreach_angle: str
+    confidence: str
+    evidence_references: list[AnalysisEvidenceReference]
