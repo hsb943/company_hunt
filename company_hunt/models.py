@@ -5,6 +5,17 @@ from typing import Literal, NotRequired, TypedDict
 
 PageType = Literal["homepage", "about", "careers", "job_detail"]
 ExtractionMethod = Literal["structured_data", "ats_link", "visible_link", "visible_text", "none"]
+EmbeddingSourceType = Literal["target_profile", "company", "scraped_page", "job"]
+ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", "recruiter", "general"]
+ReviewStatus = Literal[
+    "unreviewed",
+    "shortlisted",
+    "applied",
+    "contacted",
+    "follow-up",
+    "rejected",
+    "ignored",
+]
 
 
 class CompanyRecord(TypedDict):
@@ -46,55 +57,30 @@ class JobRecord(TypedDict):
     source_page_url: str
 
 
-class CatalogRecord(TypedDict):
-    companies: list[CompanyRecord]
-    scraped_pages: list[ScrapedPageRecord]
-    jobs: list[JobRecord]
-    funding_events: NotRequired[list["FundingEventRecord"]]
-    contacts: NotRequired[list["ContactRecord"]]
-    company_scores: NotRequired[list["CompanyScoreRecord"]]
-    reviews: NotRequired[list["ReviewRecord"]]
-    company_analysis: NotRequired[list["CompanyAnalysisRecord"]]
+class TargetProfileRecord(TypedDict):
+    id: str
+    target_roles: list[str]
+    skills: list[str]
+    preferred_company_categories: list[str]
+    created_at: str
 
 
-class FetchResponse(TypedDict, total=False):
-    status: int
-    html: str
-    error: str
+class EmbeddingRecord(TypedDict):
+    id: str
+    source_type: EmbeddingSourceType
+    source_id: str
+    model_name: str
+    vector: list[float]
+    text_hash: str
+    created_at: str
 
 
-class ScrapeSummary(TypedDict):
-    scraped_page_ids: list[str]
-    extracted_job_ids: list[str]
-    skipped_urls: list[str]
-
-
-class CompanyDetail(TypedDict):
-    company: CompanyRecord
-    funding_events: list["FundingEventRecord"]
-    scraped_pages: list[ScrapedPageRecord]
-    jobs: list[JobRecord]
-    latest_analysis: "CompanyAnalysisRecord | None"
-
-
-class JobCandidate(TypedDict):
-    title: str
-    url: str | None
-    extraction_method: ExtractionMethod
-    raw_description: NotRequired[str | None]
-    clean_description: NotRequired[str | None]
-
-
-ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", "recruiter", "general"]
-ReviewStatus = Literal[
-    "unreviewed",
-    "shortlisted",
-    "applied",
-    "contacted",
-    "follow-up",
-    "rejected",
-    "ignored",
-]
+class RoleFitSupportMatch(TypedDict):
+    source_type: EmbeddingSourceType
+    source_id: str
+    model_name: str
+    similarity: float
+    text_hash: str
 
 
 class FundingEventRecord(TypedDict):
@@ -146,19 +132,6 @@ class ReviewRecord(TypedDict):
     primary_action: NotRequired[str | None]
 
 
-class TopCompanyRow(TypedDict):
-    rank: int
-    company_id: str
-    company_name: str
-    priority_score: int
-    funding_stage: str | None
-    funding_date: str | None
-    location: str | None
-    hiring_signal_summary: str
-    best_role: str | None
-    matched_keywords: list[str]
-    review_status: ReviewStatus
-    primary_action: str | None
 class AnalysisEvidenceReference(TypedDict):
     record_type: Literal["company", "funding_event", "scraped_page", "job"]
     record_id: str
@@ -184,3 +157,59 @@ class CompanyAnalysisRecord(TypedDict):
     outreach_angle: str
     confidence: str
     evidence_references: list[AnalysisEvidenceReference]
+
+
+class CatalogRecord(TypedDict):
+    companies: list[CompanyRecord]
+    scraped_pages: list[ScrapedPageRecord]
+    jobs: list[JobRecord]
+    funding_events: NotRequired[list[FundingEventRecord]]
+    contacts: NotRequired[list[ContactRecord]]
+    company_scores: NotRequired[list[CompanyScoreRecord]]
+    reviews: NotRequired[list[ReviewRecord]]
+    company_analysis: NotRequired[list[CompanyAnalysisRecord]]
+    target_profiles: NotRequired[list[TargetProfileRecord]]
+    embeddings: NotRequired[list[EmbeddingRecord]]
+
+
+class FetchResponse(TypedDict, total=False):
+    status: int
+    html: str
+    error: str
+
+
+class ScrapeSummary(TypedDict):
+    scraped_page_ids: list[str]
+    extracted_job_ids: list[str]
+    skipped_urls: list[str]
+
+
+class CompanyDetail(TypedDict):
+    company: CompanyRecord
+    funding_events: list[FundingEventRecord]
+    scraped_pages: list[ScrapedPageRecord]
+    jobs: list[JobRecord]
+    latest_analysis: CompanyAnalysisRecord | None
+
+
+class JobCandidate(TypedDict):
+    title: str
+    url: str | None
+    extraction_method: ExtractionMethod
+    raw_description: NotRequired[str | None]
+    clean_description: NotRequired[str | None]
+
+
+class TopCompanyRow(TypedDict):
+    rank: int
+    company_id: str
+    company_name: str
+    priority_score: int
+    funding_stage: str | None
+    funding_date: str | None
+    location: str | None
+    hiring_signal_summary: str
+    best_role: str | None
+    matched_keywords: list[str]
+    review_status: ReviewStatus
+    primary_action: str | None

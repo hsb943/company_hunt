@@ -166,7 +166,7 @@ def _build_score_record(
         "best_role": best_role,
         "hiring_signal_summary": hiring_summary,
         "matched_keywords": matched_keywords,
-        "funding_stage": latest_funding["stage"] if latest_funding is not None else None,
+        "funding_stage": None if latest_funding is None else latest_funding.get("stage"),
         "funding_date": _funding_event_date(latest_funding),
     }
 
@@ -235,7 +235,7 @@ def _stage_fit_score(
     if latest_funding is None:
         return 6 if _has_strong_signal(role_fit, hiring_signal) else 4
 
-    stage = latest_funding["stage"].strip().lower()
+    stage = (latest_funding.get("stage") or "").strip().lower()
     if stage == "series a":
         return 10
     if stage == "seed":

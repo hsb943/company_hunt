@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from company_hunt.models import CatalogRecord
 
@@ -16,6 +17,8 @@ def create_empty_catalog() -> CatalogRecord:
         "company_scores": [],
         "reviews": [],
         "company_analysis": [],
+        "target_profiles": [],
+        "embeddings": [],
     }
 
 
@@ -27,14 +30,16 @@ def load_catalog(catalog_path: Path) -> CatalogRecord:
         raw_catalog = json.load(file_handle)
 
     return {
-        "companies": list(raw_catalog.get("companies", [])),
-        "scraped_pages": list(raw_catalog.get("scraped_pages", [])),
-        "jobs": list(raw_catalog.get("jobs", [])),
-        "funding_events": list(raw_catalog.get("funding_events", [])),
-        "contacts": list(raw_catalog.get("contacts", [])),
-        "company_scores": list(raw_catalog.get("company_scores", [])),
-        "reviews": list(raw_catalog.get("reviews", [])),
-        "company_analysis": list(raw_catalog.get("company_analysis", [])),
+        "companies": _catalog_list(raw_catalog, "companies"),
+        "scraped_pages": _catalog_list(raw_catalog, "scraped_pages"),
+        "jobs": _catalog_list(raw_catalog, "jobs"),
+        "funding_events": _catalog_list(raw_catalog, "funding_events"),
+        "contacts": _catalog_list(raw_catalog, "contacts"),
+        "company_scores": _catalog_list(raw_catalog, "company_scores"),
+        "reviews": _catalog_list(raw_catalog, "reviews"),
+        "company_analysis": _catalog_list(raw_catalog, "company_analysis"),
+        "target_profiles": _catalog_list(raw_catalog, "target_profiles"),
+        "embeddings": _catalog_list(raw_catalog, "embeddings"),
     }
 
 
@@ -43,3 +48,10 @@ def save_catalog(catalog_path: Path, catalog: CatalogRecord) -> None:
     with catalog_path.open("w", encoding="utf-8") as file_handle:
         json.dump(catalog, file_handle, indent=2, sort_keys=True)
         file_handle.write("\n")
+
+
+def _catalog_list(raw_catalog: dict[str, Any], field: str) -> list[Any]:
+    value = raw_catalog.get(field, [])
+    if not isinstance(value, list):
+        return []
+    return list(value)
