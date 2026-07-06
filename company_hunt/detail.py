@@ -14,6 +14,15 @@ from company_hunt.models import (
 )
 from company_hunt.storage import load_catalog
 
+CONTACT_SORT_RANK = {
+    "cto": 0,
+    "engineering_leader": 1,
+    "hiring_manager": 2,
+    "founder": 3,
+    "recruiter": 4,
+    "general": 5,
+}
+
 
 def get_company_detail(catalog_path: Path, company_id: str) -> CompanyDetail:
     catalog = load_catalog(catalog_path)
@@ -57,17 +66,13 @@ def _company_funding_events(catalog: CatalogRecord, company_id: str) -> list[Fun
 
 
 def _company_contacts(catalog: CatalogRecord, company_id: str) -> list[ContactRecord]:
-    contact_rank = {
-        "cto": 0,
-        "engineering_leader": 1,
-        "hiring_manager": 2,
-        "founder": 3,
-        "recruiter": 4,
-        "general": 5,
-    }
     return sorted(
         (contact for contact in catalog.get("contacts", []) if contact["company_id"] == company_id),
-        key=lambda contact: (contact_rank.get(contact["kind"], 99), contact["name"].lower(), contact["id"]),
+        key=lambda contact: (
+            CONTACT_SORT_RANK.get(contact["kind"], 99),
+            contact["name"].lower(),
+            contact["id"],
+        ),
     )
 
 

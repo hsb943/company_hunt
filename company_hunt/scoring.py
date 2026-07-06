@@ -322,11 +322,11 @@ def _company_search_text(
 
 
 def _outreachability_score(catalog: CatalogRecord, company_id: str) -> int:
-    contact_scores = [
+    contact_scores = (
         _contact_outreachability_score(contact)
         for contact in catalog.get("contacts", [])
         if contact["company_id"] == company_id
-    ]
+    )
     return max(contact_scores, default=0)
 
 
@@ -363,7 +363,7 @@ def _contact_outreachability_score(contact: ContactRecord) -> int:
     if not _contact_has_usable_path(contact):
         return 0
 
-    if _is_relevant_technical_contact(contact):
+    if _is_high_value_technical_contact(contact):
         return 5
 
     return OUTREACH_SCORES[contact["kind"]]
@@ -380,15 +380,14 @@ def _contact_has_usable_path(contact: ContactRecord) -> bool:
     return bool(contact["source_url"])
 
 
-def _is_relevant_technical_contact(contact: ContactRecord) -> bool:
+def _is_high_value_technical_contact(contact: ContactRecord) -> bool:
     if contact["kind"] in {"cto", "engineering_leader"}:
-        return _contact_has_usable_path(contact)
+        return True
 
     if contact["kind"] not in {"founder", "hiring_manager"}:
         return False
 
-    role_title = contact["role_title"].lower()
-    return _contains_any(role_title, TECHNICAL_CONTACT_KEYWORDS)
+    return _contains_any(contact["role_title"].lower(), TECHNICAL_CONTACT_KEYWORDS)
 
 
 def _has_strong_signal(role_fit: int, hiring_signal: int) -> bool:

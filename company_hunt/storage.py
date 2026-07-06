@@ -2,13 +2,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
 
-from company_hunt.models import CatalogRecord, ContactRecord
+from company_hunt.models import (
+    CatalogRecord,
+    ContactConfidence,
+    ContactKind,
+    ContactRecord,
+    ContactSourceType,
+    ContactType,
+)
 
 ALLOWED_CONTACT_SOURCE_TYPES = {"public", "official", "manual"}
 ALLOWED_CONTACT_TYPES = {"person", "company_contact", "contact_form"}
 ALLOWED_CONTACT_CONFIDENCE = {"low", "medium", "high"}
+REQUIRED_CONTACT_FIELDS = ("id", "company_id", "kind", "name", "role_title", "source_url")
 
 
 def create_empty_catalog() -> CatalogRecord:
@@ -77,21 +85,44 @@ def _catalog_contacts(raw_catalog: Mapping[str, Any]) -> list[ContactRecord]:
 
 
 def _normalize_contact(raw_contact: dict[str, Any]) -> ContactRecord | None:
-    source_type = raw_contact.get("source_type")
+    source_type = _optional_string(raw_contact, "source_type")
     if source_type not in ALLOWED_CONTACT_SOURCE_TYPES:
         return None
+    validated_source_type = cast(ContactSourceType, source_type)
 
-    contact_type = raw_contact.get("contact_type")
+    contact_type = _optional_string(raw_contact, "contact_type")
     if contact_type not in ALLOWED_CONTACT_TYPES:
         return None
+    validated_contact_type = cast(ContactType, contact_type)
 
-    confidence = raw_contact.get("confidence")
+    confidence = _optional_string(raw_contact, "confidence")
     if confidence not in ALLOWED_CONTACT_CONFIDENCE:
         return None
+    validated_confidence = cast(ContactConfidence, confidence)
 
-    profile_urls = raw_contact.get("profile_urls", [])
-    if not isinstance(profile_urls, list) or not all(isinstance(url, str) for url in profile_urls):
+    profile_urls = _string_list(raw_contact.get("profile_urls", []))
+    if profile_urls is None:
         return None
+
+    if not _has_required_string_fields(raw_contact, REQUIRED_CONTACT_FIELDS):
+        return None
+
+    contact_id = _required_string(raw_contact, "id")
+    company_id = _required_string(raw_contact, "company_id")
+    kind = _required_string(raw_contact, "kind")
+    name = _required_string(raw_contact, "name")
+    role_title = _required_string(raw_contact, "role_title")
+    source_url = _required_string(raw_contact, "source_url")
+    if (
+        contact_id is None
+        or company_id is None
+        or kind is None
+        or name is None
+        or role_title is None
+        or source_url is None
+    ):
+        return None
+    validated_kind = cast(ContactKind, kind)
 
     email = raw_contact.get("email")
     if email is not None and not isinstance(email, str):
@@ -101,21 +132,50 @@ def _normalize_contact(raw_contact: dict[str, Any]) -> ContactRecord | None:
     if notes is not None and not isinstance(notes, str):
         return None
 
-    required_fields = ("id", "company_id", "kind", "name", "role_title", "source_url")
-    if not all(isinstance(raw_contact.get(field), str) and raw_contact.get(field) for field in required_fields):
-        return None
-
-    return {
-        "id": raw_contact["id"],
-        "company_id": raw_contact["company_id"],
-        "kind": raw_contact["kind"],
-        "name": raw_contact["name"],
-        "role_title": raw_contact["role_title"],
-        "contact_type": contact_type,
-        "source_type": source_type,
-        "source_url": raw_contact["source_url"],
-        "profile_urls": list(profile_urls),
+    normalized_contact: ContactRecord = {
+        "id": contact_id,
+        "company_id": company_id,
+        "kind": validated_kind,
+        "name": name,
+        "role_title": role_title,
+        "contact_type": validated_contact_type,
+        "source_type": validated_source_type,
+        "source_url": source_url,
+        "profile_urls": profile_urls,
         "email": email,
-        "confidence": confidence,
+        "confidence": validated_confidence,
         "notes": notes,
     }
+    return normalized_contact
+
+
+def _has_required_string_fields(raw_contact: Mapping[str, Any], fields: tuple[str, ...]) -> bool:
+    return all(_required_string(raw_contact, field) is not None for field in fields)
+
+
+def _is_non_empty_string(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _is_string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _optional_string(raw_record: Mapping[str, Any], field: str) -> str | None:
+    value = raw_record.get(field)
+    if value is None or isinstance(value, str):
+        return value
+    return None
+
+
+def _required_string(raw_record: Mapping[str, Any], field: str) -> str | None:
+    value = raw_record.get(field)
+    if _is_non_empty_string(value):
+        return value
+    return None
+
+
+def _string_list(value: Any) -> list[str] | None:
+    if not _is_string_list(value):
+        return None
+    return list(value)
