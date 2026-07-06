@@ -2,8 +2,7 @@ from __future__ import annotations
 
 from typing import Literal, NotRequired, TypedDict
 
-
-PageType = Literal["homepage", "about", "careers", "job_detail"]
+PageType = Literal["homepage", "about", "careers", "job_detail", "yc_profile", "funding_article"]
 ExtractionMethod = Literal["structured_data", "ats_link", "visible_link", "visible_text", "none"]
 EmbeddingSourceType = Literal["target_profile", "company", "scraped_page", "job"]
 ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", "recruiter", "general"]

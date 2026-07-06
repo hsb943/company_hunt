@@ -50,7 +50,7 @@ def _company_jobs(catalog: CatalogRecord, company_id: str) -> list[JobRecord]:
 def _company_funding_events(catalog: CatalogRecord, company_id: str) -> list[FundingEventRecord]:
     return sorted(
         (event for event in catalog.get("funding_events", []) if event["company_id"] == company_id),
-        key=lambda event: (event.get("announced_at") or "", event["id"]),
+        key=lambda event: ((event.get("funded_at") or event.get("announced_at") or ""), event["id"]),
     )
 
 

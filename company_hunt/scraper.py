@@ -13,6 +13,7 @@ from uuid import uuid4
 from company_hunt.models import (
     CatalogRecord,
     CompanyRecord,
+    ExtractionMethod,
     FetchResponse,
     JobCandidate,
     JobRecord,
@@ -406,13 +407,12 @@ def _job_candidates_from_payload(page_url: str, payload: object) -> list[JobCand
             description = payload_dict.get("description")
             if isinstance(title, str) and title.strip():
                 return [
-                    {
-                        "title": title.strip(),
-                        "url": _absolute_url(page_url, payload_dict.get("url")),
-                        "extraction_method": "structured_data",
-                        "raw_description": description if isinstance(description, str) else None,
-                        "clean_description": _normalize_whitespace(description) if isinstance(description, str) else None,
-                    }
+                    _job_candidate(
+                        title=title.strip(),
+                        url=_absolute_url(page_url, payload_dict.get("url")),
+                        extraction_method="structured_data",
+                        description=description if isinstance(description, str) else None,
+                    )
                 ]
         graph = payload_dict.get("@graph")
         if graph is not None:
@@ -472,13 +472,12 @@ def _embedded_job_candidate_from_dict(
         return None
 
     description = payload_dict.get("description")
-    return {
-        "title": title.strip(),
-        "url": url,
-        "extraction_method": "structured_data",
-        "raw_description": description if isinstance(description, str) else None,
-        "clean_description": _normalize_whitespace(description) if isinstance(description, str) else None,
-    }
+    return _job_candidate(
+        title=title.strip(),
+        url=url,
+        extraction_method="structured_data",
+        description=description if isinstance(description, str) else None,
+    )
 
 
 def _is_job_shaped_embedded_payload(path_haystack: str, url: str | None) -> bool:
@@ -547,9 +546,8 @@ def _mark_jobs_inactive_for_source(
     company_id: str,
     source_page_url: str,
 ) -> None:
-    for job in catalog["jobs"]:
-        if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
-            job["is_active"] = False
+    for job in _jobs_for_source(catalog, company_id, source_page_url):
+        job["is_active"] = False
 
 
 def _refresh_jobs_for_source(
@@ -558,10 +556,9 @@ def _refresh_jobs_for_source(
     source_page_url: str,
     now: str,
 ) -> None:
-    for job in catalog["jobs"]:
-        if job["company_id"] == company_id and job["source_page_url"] == source_page_url:
-            job["is_active"] = True
-            job["last_seen_at"] = now
+    for job in _jobs_for_source(catalog, company_id, source_page_url):
+        job["is_active"] = True
+        job["last_seen_at"] = now
 
 
 def _attach_job_detail(
@@ -573,19 +570,20 @@ def _attach_job_detail(
     now: str,
 ) -> None:
     clean_text = _clean_text(parser)
-    for job in catalog["jobs"]:
-        if job["company_id"] == company_id and job["url"] == job_url:
-            if parser.title and not job["title"]:
-                job["title"] = parser.title
-            job["raw_description"] = html
-            job["clean_description"] = clean_text
-            job["matched_role_fields"] = _matched_role_fields(
-                title=job["title"],
-                clean_description=job["clean_description"],
-                raw_description=job["raw_description"],
-            )
-            job["last_seen_at"] = now
-            return
+    job = _find_job_by_url(catalog, company_id, job_url)
+    if job is None:
+        return
+
+    if parser.title and not job["title"]:
+        job["title"] = parser.title
+    job["raw_description"] = html
+    job["clean_description"] = clean_text
+    job["matched_role_fields"] = _matched_role_fields(
+        title=job["title"],
+        clean_description=job["clean_description"],
+        raw_description=job["raw_description"],
+    )
+    job["last_seen_at"] = now
 
 
 def _parse_html(html: str | None) -> _LinkAndTextParser:
@@ -607,7 +605,19 @@ def _hash_content(html: str | None) -> str | None:
         return None
     return hashlib.sha256(html.encode("utf-8")).hexdigest()
 
-
+def _job_candidate(
+    title: str,
+    url: str | None,
+    extraction_method: ExtractionMethod,
+    description: str | None = None,
+) -> JobCandidate:
+    return {
+        "title": title,
+        "url": url,
+        "extraction_method": extraction_method,
+        "raw_description": description,
+        "clean_description": _normalize_whitespace(description) if description is not None else None,
+    }
 def _is_successful_response(response: FetchResponse) -> bool:
     status = response.get("status")
     return status is not None and 200 <= status < 300
@@ -652,13 +662,7 @@ def _extract_ats_jobs(page_url: str, parser: _LinkAndTextParser) -> list[JobCand
         title = text or _title_from_url(absolute_url)
         if not _is_clear_job_title(title):
             continue
-        jobs.append(
-            {
-                "title": title,
-                "url": absolute_url,
-                "extraction_method": "ats_link",
-            }
-        )
+        jobs.append(_job_candidate(title=title, url=absolute_url, extraction_method="ats_link"))
     return jobs
 
 
@@ -678,13 +682,7 @@ def _extract_visible_jobs(page_url: str, parser: _LinkAndTextParser) -> list[Job
         title = text or _title_from_url(absolute_url)
         if not title:
             continue
-        jobs.append(
-            {
-                "title": title,
-                "url": absolute_url,
-                "extraction_method": "visible_link",
-            }
-        )
+        jobs.append(_job_candidate(title=title, url=absolute_url, extraction_method="visible_link"))
     return jobs
 
 
@@ -702,10 +700,12 @@ def _extract_visible_text_jobs(html: str | None, parser: _LinkAndTextParser) -> 
         seen_titles.add(title_key)
         jobs.append(
             {
-                "title": normalized_title,
-                "url": None,
-                "extraction_method": "visible_text",
-                "raw_description": html,
+                **_job_candidate(
+                    title=normalized_title,
+                    url=None,
+                    extraction_method="visible_text",
+                    description=html,
+                ),
                 "clean_description": clean_text,
             }
         )
@@ -713,17 +713,11 @@ def _extract_visible_text_jobs(html: str | None, parser: _LinkAndTextParser) -> 
 
 
 def _is_forbidden_url(url: str) -> bool:
-    hostname = urlparse(url).hostname
-    if hostname is None:
-        return False
-    return any(hostname == domain or hostname.endswith(f".{domain}") for domain in FORBIDDEN_DOMAINS)
+    return _matches_domain(url, FORBIDDEN_DOMAINS)
 
 
 def _is_ats_url(url: str) -> bool:
-    hostname = urlparse(url).hostname
-    if hostname is None:
-        return False
-    return any(hostname == domain or hostname.endswith(f".{domain}") for domain in ATS_DOMAINS)
+    return _matches_domain(url, ATS_DOMAINS)
 
 
 def _title_from_url(url: str) -> str:
@@ -787,3 +781,29 @@ def _contains_target_role_keyword(value: str) -> bool:
 
 def _page_plan_item(page_type: PageType, url: str, source: str) -> PagePlanItem:
     return (page_type, url, source)
+
+
+def _jobs_for_source(
+    catalog: CatalogRecord,
+    company_id: str,
+    source_page_url: str,
+) -> list[JobRecord]:
+    return [
+        job
+        for job in catalog["jobs"]
+        if job["company_id"] == company_id and job["source_page_url"] == source_page_url
+    ]
+
+
+def _find_job_by_url(catalog: CatalogRecord, company_id: str, job_url: str) -> JobRecord | None:
+    for job in catalog["jobs"]:
+        if job["company_id"] == company_id and job["url"] == job_url:
+            return job
+    return None
+
+
+def _matches_domain(url: str, domains: tuple[str, ...]) -> bool:
+    hostname = urlparse(url).hostname
+    if hostname is None:
+        return False
+    return any(hostname == domain or hostname.endswith(f".{domain}") for domain in domains)

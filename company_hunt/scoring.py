@@ -219,9 +219,9 @@ def _funding_timing_score(latest_funding: FundingEventRecord | None, now: str) -
 def _technical_stack_score(company_text: str) -> tuple[int, list[str]]:
     lowered_text = company_text.lower()
     matched_keywords = _ranked_keywords(lowered_text)
-    rare_matches = sum(1 for keyword in RARE_TECH_KEYWORDS if keyword in lowered_text)
-    specific_matches = sum(1 for keyword in SPECIFIC_TECH_KEYWORDS if keyword in lowered_text)
-    generic_matches = sum(1 for keyword in GENERIC_TECH_KEYWORDS if keyword in lowered_text)
+    rare_matches = _keyword_match_count(lowered_text, RARE_TECH_KEYWORDS)
+    specific_matches = _keyword_match_count(lowered_text, SPECIFIC_TECH_KEYWORDS)
+    generic_matches = _keyword_match_count(lowered_text, GENERIC_TECH_KEYWORDS)
     score = min(10, (rare_matches * 4) + (specific_matches * 2) + generic_matches)
     return score, matched_keywords
 
@@ -365,6 +365,9 @@ def _ranked_keywords(text: str) -> list[str]:
         key=lambda keyword: (-weights[keyword], text.index(keyword), keyword),
     )
     return sorted(ranked_matches[:4])
+
+def _keyword_match_count(text: str, keywords: tuple[str, ...]) -> int:
+    return sum(1 for keyword in keywords if keyword in text)
 
 
 def _parse_date(value: str) -> date:
