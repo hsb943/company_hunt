@@ -11,6 +11,8 @@ from company_hunt.models import (
     ContactRecord,
     ContactSourceType,
     ContactType,
+    REVIEW_INTEREST_LEVELS,
+    REVIEW_STATUSES,
     ReviewInterestLevel,
     ReviewRecord,
     ReviewStatus,
@@ -19,16 +21,8 @@ from company_hunt.models import (
 ALLOWED_CONTACT_SOURCE_TYPES = {"public", "official", "manual"}
 ALLOWED_CONTACT_TYPES = {"person", "company_contact", "contact_form"}
 ALLOWED_CONTACT_CONFIDENCE = {"low", "medium", "high"}
-ALLOWED_REVIEW_STATUSES = {
-    "unreviewed",
-    "shortlisted",
-    "applied",
-    "contacted",
-    "follow-up",
-    "rejected",
-    "ignored",
-}
-ALLOWED_REVIEW_INTEREST_LEVELS = {"low", "medium", "high"}
+ALLOWED_REVIEW_STATUSES = set(REVIEW_STATUSES)
+ALLOWED_REVIEW_INTEREST_LEVELS = set(REVIEW_INTEREST_LEVELS)
 REQUIRED_CONTACT_FIELDS = ("id", "company_id", "kind", "name", "role_title", "source_url")
 REQUIRED_REVIEW_FIELDS = ("company_id", "status")
 

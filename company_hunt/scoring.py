@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
 from company_hunt.models import (
@@ -11,8 +12,11 @@ from company_hunt.models import (
     ContactKind,
     ContactRecord,
     FundingEventRecord,
+    HANDLED_REVIEW_STATUSES,
     JobRecord,
+    ReviewInterestLevel,
     ReviewRecord,
+    ReviewStatus,
     ScoreBreakdown,
     TopCompanyRow,
 )
@@ -83,8 +87,15 @@ TECHNICAL_CONTACT_KEYWORDS = (
 )
 STRONG_ROLE_FIT_THRESHOLD = 24
 STRONG_HIRING_SIGNAL_THRESHOLD = 18
-HANDLED_REVIEW_STATUSES = {"applied", "contacted", "ignored", "rejected"}
 
+
+class ReviewDashboardFields(TypedDict):
+    review_status: ReviewStatus
+    interest_level: ReviewInterestLevel | None
+    notes: str | None
+    next_action: str | None
+    next_action_date: str | None
+    primary_action: str | None
 
 def compute_company_scores(
     catalog_path: Path,
@@ -112,21 +123,22 @@ def build_top_companies_dashboard_rows(
     include_handled: bool = False,
 ) -> list[TopCompanyRow]:
     catalog = load_catalog(catalog_path)
-    latest_scores = _latest_score_by_company(catalog)
     companies_by_id = {company["id"]: company for company in catalog["companies"]}
     reviews_by_company = {
         review["company_id"]: review for review in catalog.get("reviews", [])
     }
-
     ranked_scores = sorted(
-        latest_scores.values(),
+        _latest_score_by_company(catalog).values(),
         key=lambda score: (-score["priority_score"], score["company_id"]),
     )
-
     visible_scores = [
         score
         for score in ranked_scores
-        if include_handled or not _review_is_handled(reviews_by_company.get(score["company_id"]))
+        if _is_visible_dashboard_score(
+            score,
+            reviews_by_company=reviews_by_company,
+            include_handled=include_handled,
+        )
     ]
 
     rows: list[TopCompanyRow] = []
@@ -289,12 +301,7 @@ def _build_top_company_row(
     score: CompanyScoreRecord,
     review: ReviewRecord | None,
 ) -> TopCompanyRow:
-    review_status = "unreviewed" if review is None else review["status"]
-    interest_level = None if review is None else review.get("interest_level")
-    notes = None if review is None else review.get("notes")
-    next_action = None if review is None else review.get("next_action")
-    next_action_date = None if review is None else review.get("next_action_date")
-    primary_action = None if review is None else review.get("primary_action") or next_action
+    review_fields = _review_dashboard_fields(review)
 
     return {
         "rank": rank,
@@ -307,12 +314,12 @@ def _build_top_company_row(
         "hiring_signal_summary": score["hiring_signal_summary"],
         "best_role": score["best_role"],
         "matched_keywords": list(score["matched_keywords"]),
-        "review_status": review_status,
-        "interest_level": interest_level,
-        "notes": notes,
-        "next_action": next_action,
-        "next_action_date": next_action_date,
-        "primary_action": primary_action,
+        "review_status": review_fields["review_status"],
+        "interest_level": review_fields["interest_level"],
+        "notes": review_fields["notes"],
+        "next_action": review_fields["next_action"],
+        "next_action_date": review_fields["next_action_date"],
+        "primary_action": review_fields["primary_action"],
     }
 
 
@@ -451,5 +458,34 @@ def _latest_score_by_company(catalog: CatalogRecord) -> dict[str, CompanyScoreRe
     return latest_scores
 
 
-def _review_is_handled(review: ReviewRecord | None) -> bool:
-    return review is not None and review["status"] in HANDLED_REVIEW_STATUSES
+def _is_visible_dashboard_score(
+    score: CompanyScoreRecord,
+    reviews_by_company: dict[str, ReviewRecord],
+    include_handled: bool,
+) -> bool:
+    if include_handled:
+        return True
+    review = reviews_by_company.get(score["company_id"])
+    return review is None or review["status"] not in HANDLED_REVIEW_STATUSES
+
+
+def _review_dashboard_fields(review: ReviewRecord | None) -> ReviewDashboardFields:
+    if review is None:
+        return {
+            "review_status": "unreviewed",
+            "interest_level": None,
+            "notes": None,
+            "next_action": None,
+            "next_action_date": None,
+            "primary_action": None,
+        }
+
+    next_action = review.get("next_action")
+    return {
+        "review_status": review["status"],
+        "interest_level": review.get("interest_level"),
+        "notes": review.get("notes"),
+        "next_action": next_action,
+        "next_action_date": review.get("next_action_date"),
+        "primary_action": review.get("primary_action") or next_action,
+    }

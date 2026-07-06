@@ -9,7 +9,17 @@ ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", 
 ContactType = Literal["person", "company_contact", "contact_form"]
 ContactSourceType = Literal["public", "official", "manual"]
 ContactConfidence = Literal["low", "medium", "high"]
+REVIEW_INTEREST_LEVELS = ("low", "medium", "high")
 ReviewInterestLevel = Literal["low", "medium", "high"]
+REVIEW_STATUSES = (
+    "unreviewed",
+    "shortlisted",
+    "applied",
+    "contacted",
+    "follow-up",
+    "rejected",
+    "ignored",
+)
 ReviewStatus = Literal[
     "unreviewed",
     "shortlisted",
@@ -19,6 +29,7 @@ ReviewStatus = Literal[
     "rejected",
     "ignored",
 ]
+HANDLED_REVIEW_STATUSES = frozenset({"applied", "contacted", "ignored", "rejected"})
 
 
 class CompanyRecord(TypedDict):
