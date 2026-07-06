@@ -27,13 +27,13 @@ def create_target_profile(
 ) -> TargetProfileRecord:
     catalog = load_catalog(catalog_path)
     profile = _find_target_profile(catalog, profile_id)
-    profile_data: TargetProfileRecord = {
-        "id": profile_id,
-        "target_roles": list(target_roles),
-        "skills": list(skills),
-        "preferred_company_categories": list(preferred_company_categories),
-        "created_at": created_at,
-    }
+    profile_data = _target_profile_record(
+        profile_id=profile_id,
+        target_roles=target_roles,
+        skills=skills,
+        preferred_company_categories=preferred_company_categories,
+        created_at=created_at,
+    )
 
     if profile is None:
         _target_profiles(catalog).append(profile_data)
@@ -150,19 +150,8 @@ def _find_target_profile(catalog: CatalogRecord, profile_id: str) -> TargetProfi
 
 
 def _validate_source_exists(catalog: CatalogRecord, source_type: EmbeddingSourceType, source_id: str) -> None:
-    if source_type == "target_profile":
-        if _find_target_profile(catalog, source_id) is None:
-            raise ValueError(f"Unknown target profile id: {source_id}")
+    if source_id in _source_ids(catalog, source_type):
         return
-
-    records_by_type = {
-        "company": catalog["companies"],
-        "scraped_page": catalog["scraped_pages"],
-        "job": catalog["jobs"],
-    }
-    for record in records_by_type[source_type]:
-        if record["id"] == source_id:
-            return
     raise ValueError(f"Unknown {source_type} id: {source_id}")
 
 
@@ -174,12 +163,7 @@ def _find_embedding(
     text_hash: str,
 ) -> EmbeddingRecord | None:
     for embedding in _embeddings(catalog):
-        if (
-            embedding["source_type"] == source_type
-            and embedding["source_id"] == source_id
-            and embedding["model_name"] == model_name
-            and embedding["text_hash"] == text_hash
-        ):
+        if _matches_embedding_source(embedding, source_type, source_id, model_name) and embedding["text_hash"] == text_hash:
             return embedding
     return None
 
@@ -190,16 +174,12 @@ def _latest_embedding(
     source_id: str,
     model_name: str,
 ) -> EmbeddingRecord | None:
-    matching = [
+    matching = (
         embedding
         for embedding in _embeddings(catalog)
-        if embedding["source_type"] == source_type
-        and embedding["source_id"] == source_id
-        and embedding["model_name"] == model_name
-    ]
-    if not matching:
-        return None
-    return max(matching, key=lambda embedding: embedding["created_at"])
+        if _matches_embedding_source(embedding, source_type, source_id, model_name)
+    )
+    return max(matching, key=lambda embedding: embedding["created_at"], default=None)
 
 
 def _latest_embeddings_by_source(catalog: CatalogRecord, model_name: str) -> list[EmbeddingRecord]:
@@ -220,6 +200,45 @@ def _target_profiles(catalog: CatalogRecord) -> list[TargetProfileRecord]:
 
 def _embeddings(catalog: CatalogRecord) -> list[EmbeddingRecord]:
     return catalog.setdefault("embeddings", [])
+
+
+def _source_ids(catalog: CatalogRecord, source_type: EmbeddingSourceType) -> set[str]:
+    if source_type == "target_profile":
+        return {profile["id"] for profile in _target_profiles(catalog)}
+    if source_type == "company":
+        return {company["id"] for company in catalog["companies"]}
+    if source_type == "scraped_page":
+        return {page["id"] for page in catalog["scraped_pages"]}
+    return {job["id"] for job in catalog["jobs"]}
+
+
+def _target_profile_record(
+    profile_id: str,
+    target_roles: list[str],
+    skills: list[str],
+    preferred_company_categories: list[str],
+    created_at: str,
+) -> TargetProfileRecord:
+    return {
+        "id": profile_id,
+        "target_roles": list(target_roles),
+        "skills": list(skills),
+        "preferred_company_categories": list(preferred_company_categories),
+        "created_at": created_at,
+    }
+
+
+def _matches_embedding_source(
+    embedding: EmbeddingRecord,
+    source_type: EmbeddingSourceType,
+    source_id: str,
+    model_name: str,
+) -> bool:
+    return (
+        embedding["source_type"] == source_type
+        and embedding["source_id"] == source_id
+        and embedding["model_name"] == model_name
+    )
 
 
 def _target_profile_text(profile: TargetProfileRecord) -> str:

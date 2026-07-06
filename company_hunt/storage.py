@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from company_hunt.models import CatalogRecord
 
@@ -24,11 +25,11 @@ def load_catalog(catalog_path: Path) -> CatalogRecord:
         raw_catalog = json.load(file_handle)
 
     return {
-        "companies": list(raw_catalog.get("companies", [])),
-        "scraped_pages": list(raw_catalog.get("scraped_pages", [])),
-        "jobs": list(raw_catalog.get("jobs", [])),
-        "target_profiles": list(raw_catalog.get("target_profiles", [])),
-        "embeddings": list(raw_catalog.get("embeddings", [])),
+        "companies": _catalog_list(raw_catalog, "companies"),
+        "scraped_pages": _catalog_list(raw_catalog, "scraped_pages"),
+        "jobs": _catalog_list(raw_catalog, "jobs"),
+        "target_profiles": _catalog_list(raw_catalog, "target_profiles"),
+        "embeddings": _catalog_list(raw_catalog, "embeddings"),
     }
 
 
@@ -37,3 +38,10 @@ def save_catalog(catalog_path: Path, catalog: CatalogRecord) -> None:
     with catalog_path.open("w", encoding="utf-8") as file_handle:
         json.dump(catalog, file_handle, indent=2, sort_keys=True)
         file_handle.write("\n")
+
+
+def _catalog_list(raw_catalog: dict[str, Any], field: str) -> list[Any]:
+    value = raw_catalog.get(field, [])
+    if not isinstance(value, list):
+        return []
+    return list(value)
