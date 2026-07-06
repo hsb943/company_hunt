@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import NotRequired, TypedDict
 from urllib.parse import urlparse
 from uuid import uuid4
-
-from pathlib import Path
 
 from company_hunt.models import (
     CatalogRecord,
@@ -18,13 +17,9 @@ from company_hunt.storage import load_catalog, save_catalog
 
 BLOCKED_SOURCE_DOMAINS = {
     "linkedin.com",
-    "www.linkedin.com",
     "crunchbase.com",
-    "www.crunchbase.com",
     "dealroom.co",
-    "www.dealroom.co",
     "dealroom.com",
-    "www.dealroom.com",
 }
 
 
@@ -150,20 +145,14 @@ def _upsert_company(
             "website_url": normalized_website or "",
             "careers_url": None,
         }
-        if description:
-            company["description"] = description
-        if location:
-            company["location"] = location
+        _update_company_details(company, description=description, location=location)
         catalog["companies"].append(company)
         return company
 
     existing["name"] = company_name
     if normalized_website:
         existing["website_url"] = normalized_website
-    if description:
-        existing["description"] = description
-    if location:
-        existing["location"] = location
+    _update_company_details(existing, description=description, location=location)
     return existing
 
 
@@ -233,12 +222,14 @@ def _upsert_source_page(
     fetched_at: str,
 ) -> None:
     for page in catalog["scraped_pages"]:
-        if page["company_id"] == company_id and page["url"] == url and page["page_type"] == page_type:
-            page["title"] = title
-            page["clean_text"] = clean_text
-            page["content_hash"] = _content_hash(clean_text)
-            page["fetched_at"] = fetched_at
-            page["source"] = source
+        if _is_matching_source_page(page, company_id=company_id, url=url, page_type=page_type):
+            _update_source_page(
+                page,
+                title=title,
+                clean_text=clean_text,
+                fetched_at=fetched_at,
+                source=source,
+            )
             return
 
     page: ScrapedPageRecord = {
@@ -257,6 +248,44 @@ def _upsert_source_page(
         "error": None,
     }
     catalog["scraped_pages"].append(page)
+
+
+def _update_company_details(
+    company: CompanyRecord,
+    description: str | None,
+    location: str | None,
+) -> None:
+    if description:
+        company["description"] = description
+    if location:
+        company["location"] = location
+
+
+def _is_matching_source_page(
+    page: ScrapedPageRecord,
+    company_id: str,
+    url: str,
+    page_type: PageType,
+) -> bool:
+    return (
+        page["company_id"] == company_id
+        and page["url"] == url
+        and page["page_type"] == page_type
+    )
+
+
+def _update_source_page(
+    page: ScrapedPageRecord,
+    title: str,
+    clean_text: str | None,
+    fetched_at: str,
+    source: str,
+) -> None:
+    page["title"] = title
+    page["clean_text"] = clean_text
+    page["content_hash"] = _content_hash(clean_text)
+    page["fetched_at"] = fetched_at
+    page["source"] = source
 
 
 def _normalize_website_url(url: str | None) -> str | None:
