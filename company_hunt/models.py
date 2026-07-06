@@ -5,6 +5,7 @@ from typing import Literal, NotRequired, TypedDict
 
 PageType = Literal["homepage", "about", "careers", "job_detail"]
 ExtractionMethod = Literal["structured_data", "ats_link", "visible_link", "visible_text", "none"]
+EmbeddingSourceType = Literal["target_profile", "company", "scraped_page", "job"]
 
 
 class CompanyRecord(TypedDict):
@@ -44,10 +45,38 @@ class JobRecord(TypedDict):
     source_page_url: str
 
 
+class TargetProfileRecord(TypedDict):
+    id: str
+    target_roles: list[str]
+    skills: list[str]
+    preferred_company_categories: list[str]
+    created_at: str
+
+
+class EmbeddingRecord(TypedDict):
+    id: str
+    source_type: EmbeddingSourceType
+    source_id: str
+    model_name: str
+    vector: list[float]
+    text_hash: str
+    created_at: str
+
+
+class RoleFitSupportMatch(TypedDict):
+    source_type: EmbeddingSourceType
+    source_id: str
+    model_name: str
+    similarity: float
+    text_hash: str
+
+
 class CatalogRecord(TypedDict):
     companies: list[CompanyRecord]
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
+    target_profiles: NotRequired[list[TargetProfileRecord]]
+    embeddings: NotRequired[list[EmbeddingRecord]]
 
 
 class FetchResponse(TypedDict, total=False):
