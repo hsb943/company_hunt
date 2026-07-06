@@ -11,12 +11,26 @@ from company_hunt.models import (
     ContactRecord,
     ContactSourceType,
     ContactType,
+    ReviewInterestLevel,
+    ReviewRecord,
+    ReviewStatus,
 )
 
 ALLOWED_CONTACT_SOURCE_TYPES = {"public", "official", "manual"}
 ALLOWED_CONTACT_TYPES = {"person", "company_contact", "contact_form"}
 ALLOWED_CONTACT_CONFIDENCE = {"low", "medium", "high"}
+ALLOWED_REVIEW_STATUSES = {
+    "unreviewed",
+    "shortlisted",
+    "applied",
+    "contacted",
+    "follow-up",
+    "rejected",
+    "ignored",
+}
+ALLOWED_REVIEW_INTEREST_LEVELS = {"low", "medium", "high"}
 REQUIRED_CONTACT_FIELDS = ("id", "company_id", "kind", "name", "role_title", "source_url")
+REQUIRED_REVIEW_FIELDS = ("company_id", "status")
 
 
 def create_empty_catalog() -> CatalogRecord:
@@ -48,7 +62,7 @@ def load_catalog(catalog_path: Path) -> CatalogRecord:
         "funding_events": _catalog_list(raw_catalog, "funding_events"),
         "contacts": _catalog_contacts(raw_catalog),
         "company_scores": _catalog_list(raw_catalog, "company_scores"),
-        "reviews": _catalog_list(raw_catalog, "reviews"),
+        "reviews": _catalog_reviews(raw_catalog),
         "company_analysis": _catalog_list(raw_catalog, "company_analysis"),
         "target_profiles": _catalog_list(raw_catalog, "target_profiles"),
         "embeddings": _catalog_list(raw_catalog, "embeddings"),
@@ -59,6 +73,7 @@ def save_catalog(catalog_path: Path, catalog: CatalogRecord) -> None:
     normalized_catalog: CatalogRecord = {
         **catalog,
         "contacts": _catalog_contacts(catalog),
+        "reviews": _catalog_reviews(catalog),
     }
     catalog_path.parent.mkdir(parents=True, exist_ok=True)
     with catalog_path.open("w", encoding="utf-8") as file_handle:
@@ -82,6 +97,17 @@ def _catalog_contacts(raw_catalog: Mapping[str, Any]) -> list[ContactRecord]:
         if normalized is not None:
             contacts.append(normalized)
     return contacts
+
+
+def _catalog_reviews(raw_catalog: Mapping[str, Any]) -> list[ReviewRecord]:
+    reviews: list[ReviewRecord] = []
+    for raw_review in _catalog_list(raw_catalog, "reviews"):
+        if not isinstance(raw_review, dict):
+            continue
+        normalized = _normalize_review(raw_review)
+        if normalized is not None:
+            reviews.append(normalized)
+    return reviews
 
 
 def _normalize_contact(raw_contact: dict[str, Any]) -> ContactRecord | None:
@@ -147,6 +173,36 @@ def _normalize_contact(raw_contact: dict[str, Any]) -> ContactRecord | None:
         "notes": notes,
     }
     return normalized_contact
+
+
+def _normalize_review(raw_review: dict[str, Any]) -> ReviewRecord | None:
+    if not _has_required_string_fields(raw_review, REQUIRED_REVIEW_FIELDS):
+        return None
+
+    company_id = _required_string(raw_review, "company_id")
+    status = _required_string(raw_review, "status")
+    if company_id is None or status not in ALLOWED_REVIEW_STATUSES:
+        return None
+
+    interest_level = _optional_string(raw_review, "interest_level")
+    if interest_level not in ALLOWED_REVIEW_INTEREST_LEVELS and interest_level is not None:
+        return None
+
+    notes = _optional_string(raw_review, "notes")
+    next_action = _optional_string(raw_review, "next_action")
+    next_action_date = _optional_string(raw_review, "next_action_date")
+    primary_action = _optional_string(raw_review, "primary_action")
+
+    normalized_review: ReviewRecord = {
+        "company_id": company_id,
+        "status": cast(ReviewStatus, status),
+        "interest_level": cast(ReviewInterestLevel | None, interest_level),
+        "notes": notes,
+        "next_action": next_action,
+        "next_action_date": next_action_date,
+        "primary_action": primary_action or next_action,
+    }
+    return normalized_review
 
 
 def _has_required_string_fields(raw_contact: Mapping[str, Any], fields: tuple[str, ...]) -> bool:

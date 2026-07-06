@@ -10,6 +10,7 @@ from company_hunt.models import (
     ContactRecord,
     FundingEventRecord,
     JobRecord,
+    ReviewRecord,
     ScrapedPageRecord,
 )
 from company_hunt.storage import load_catalog
@@ -33,6 +34,7 @@ def get_company_detail(catalog_path: Path, company_id: str) -> CompanyDetail:
         "scraped_pages": _company_scraped_pages(catalog, company_id),
         "jobs": _company_jobs(catalog, company_id),
         "contacts": _company_contacts(catalog, company_id),
+        "review": _company_review(catalog, company_id),
         "latest_analysis": _latest_company_analysis(catalog, company_id),
     }
 
@@ -73,6 +75,13 @@ def _company_contacts(catalog: CatalogRecord, company_id: str) -> list[ContactRe
             contact["name"].lower(),
             contact["id"],
         ),
+    )
+
+
+def _company_review(catalog: CatalogRecord, company_id: str) -> ReviewRecord | None:
+    return next(
+        (review for review in catalog.get("reviews", []) if review["company_id"] == company_id),
+        None,
     )
 
 

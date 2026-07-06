@@ -83,6 +83,7 @@ TECHNICAL_CONTACT_KEYWORDS = (
 )
 STRONG_ROLE_FIT_THRESHOLD = 24
 STRONG_HIRING_SIGNAL_THRESHOLD = 18
+HANDLED_REVIEW_STATUSES = {"applied", "contacted", "ignored", "rejected"}
 
 
 def compute_company_scores(
@@ -108,6 +109,7 @@ def compute_company_scores(
 def build_top_companies_dashboard_rows(
     catalog_path: Path,
     limit: int = 25,
+    include_handled: bool = False,
 ) -> list[TopCompanyRow]:
     catalog = load_catalog(catalog_path)
     latest_scores = _latest_score_by_company(catalog)
@@ -121,12 +123,25 @@ def build_top_companies_dashboard_rows(
         key=lambda score: (-score["priority_score"], score["company_id"]),
     )
 
+    visible_scores = [
+        score
+        for score in ranked_scores
+        if include_handled or not _review_is_handled(reviews_by_company.get(score["company_id"]))
+    ]
+
     rows: list[TopCompanyRow] = []
-    for rank, score in enumerate(ranked_scores[:limit], start=1):
+    for rank, score in enumerate(visible_scores[:limit], start=1):
         company = companies_by_id.get(score["company_id"])
         if company is None:
             continue
-        rows.append(_build_top_company_row(rank, company, score, reviews_by_company))
+        rows.append(
+            _build_top_company_row(
+                rank,
+                company,
+                score,
+                reviews_by_company.get(score["company_id"]),
+            )
+        )
     return rows
 
 
@@ -272,11 +287,14 @@ def _build_top_company_row(
     rank: int,
     company: CompanyRecord,
     score: CompanyScoreRecord,
-    reviews_by_company: dict[str, ReviewRecord],
+    review: ReviewRecord | None,
 ) -> TopCompanyRow:
-    review = reviews_by_company.get(score["company_id"])
     review_status = "unreviewed" if review is None else review["status"]
-    primary_action = None if review is None else review.get("primary_action")
+    interest_level = None if review is None else review.get("interest_level")
+    notes = None if review is None else review.get("notes")
+    next_action = None if review is None else review.get("next_action")
+    next_action_date = None if review is None else review.get("next_action_date")
+    primary_action = None if review is None else review.get("primary_action") or next_action
 
     return {
         "rank": rank,
@@ -290,6 +308,10 @@ def _build_top_company_row(
         "best_role": score["best_role"],
         "matched_keywords": list(score["matched_keywords"]),
         "review_status": review_status,
+        "interest_level": interest_level,
+        "notes": notes,
+        "next_action": next_action,
+        "next_action_date": next_action_date,
         "primary_action": primary_action,
     }
 
@@ -427,3 +449,7 @@ def _latest_score_by_company(catalog: CatalogRecord) -> dict[str, CompanyScoreRe
         if current is None or score["computed_at"] > current["computed_at"]:
             latest_scores[score["company_id"]] = score
     return latest_scores
+
+
+def _review_is_handled(review: ReviewRecord | None) -> bool:
+    return review is not None and review["status"] in HANDLED_REVIEW_STATUSES

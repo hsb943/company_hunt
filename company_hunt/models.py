@@ -9,6 +9,7 @@ ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", 
 ContactType = Literal["person", "company_contact", "contact_form"]
 ContactSourceType = Literal["public", "official", "manual"]
 ContactConfidence = Literal["low", "medium", "high"]
+ReviewInterestLevel = Literal["low", "medium", "high"]
 ReviewStatus = Literal[
     "unreviewed",
     "shortlisted",
@@ -139,6 +140,10 @@ class CompanyScoreRecord(TypedDict):
 class ReviewRecord(TypedDict):
     company_id: str
     status: ReviewStatus
+    interest_level: NotRequired[ReviewInterestLevel | None]
+    notes: NotRequired[str | None]
+    next_action: NotRequired[str | None]
+    next_action_date: NotRequired[str | None]
     primary_action: NotRequired[str | None]
 
 
@@ -200,6 +205,7 @@ class CompanyDetail(TypedDict):
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
     contacts: list[ContactRecord]
+    review: ReviewRecord | None
     latest_analysis: CompanyAnalysisRecord | None
 
 
@@ -223,4 +229,8 @@ class TopCompanyRow(TypedDict):
     best_role: str | None
     matched_keywords: list[str]
     review_status: ReviewStatus
+    interest_level: ReviewInterestLevel | None
+    notes: str | None
+    next_action: str | None
+    next_action_date: str | None
     primary_action: str | None
