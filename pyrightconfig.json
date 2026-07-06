@@ -1,0 +1,6 @@
+{
+  "include": ["company_hunt", "tests"],
+  "venvPath": ".",
+  "typeCheckingMode": "basic",
+  "reportMissingTypeStubs": false
+}
