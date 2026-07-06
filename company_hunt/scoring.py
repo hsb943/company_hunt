@@ -1,0 +1,349 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from company_hunt.models import (
+    CatalogRecord,
+    CompanyRecord,
+    CompanyScoreRecord,
+    ContactKind,
+    FundingEventRecord,
+    JobRecord,
+    ScoreBreakdown,
+    TopCompanyRow,
+)
+from company_hunt.storage import load_catalog, save_catalog
+
+EXACT_ROLE_KEYWORDS = (
+    "ai platform engineer",
+    "mlops engineer",
+    "ml infrastructure engineer",
+    "ml platform engineer",
+    "inference engineer",
+    "llm engineer",
+)
+ADJACENT_ROLE_KEYWORDS = (
+    "platform engineer",
+    "backend engineer",
+    "distributed systems",
+    "machine learning engineer",
+    "site reliability engineer",
+)
+GENERAL_ENGINEERING_KEYWORDS = ("engineer", "developer")
+GROWTH_KEYWORDS = ("account executive", "sales", "growth", "marketing", "customer success")
+STRONG_INFRA_KEYWORDS = (
+    "gpu",
+    "inference",
+    "kubernetes",
+    "llm",
+    "mlops",
+    "platform",
+    "serving",
+    "vllm",
+)
+RARE_TECH_KEYWORDS = ("vllm", "ray serve", "qlora", "peft", "trl", "dcgm")
+SPECIFIC_TECH_KEYWORDS = (
+    "eks",
+    "fastapi",
+    "gpu",
+    "grafana",
+    "inference",
+    "kubernetes",
+    "mlops",
+    "prometheus",
+    "rag",
+    "ray serve",
+    "terraform",
+)
+GENERIC_TECH_KEYWORDS = ("aws", "docker", "python")
+REMOTE_SIGNAL_KEYWORDS = ("distributed team", "global hiring", "remote", "remote-first")
+OUTREACH_SCORES: dict[ContactKind, int] = {
+    "founder": 5,
+    "cto": 5,
+    "engineering_leader": 4,
+    "hiring_manager": 4,
+    "recruiter": 3,
+    "general": 2,
+}
+
+
+def compute_company_scores(
+    catalog_path: Path,
+    now: str,
+    scoring_version: str,
+) -> list[CompanyScoreRecord]:
+    catalog = load_catalog(catalog_path)
+    score_records = [
+        _build_score_record(
+            catalog=catalog,
+            company=company,
+            now=now,
+            scoring_version=scoring_version,
+        )
+        for company in catalog["companies"]
+    ]
+    catalog.setdefault("company_scores", []).extend(score_records)
+    save_catalog(catalog_path, catalog)
+    return score_records
+
+
+def build_top_companies_dashboard_rows(
+    catalog_path: Path,
+    limit: int = 25,
+) -> list[TopCompanyRow]:
+    catalog = load_catalog(catalog_path)
+    latest_scores = _latest_score_by_company(catalog)
+    companies_by_id = {company["id"]: company for company in catalog["companies"]}
+    reviews_by_company = {
+        review["company_id"]: review for review in catalog.get("reviews", [])
+    }
+
+    ranked_scores = sorted(
+        latest_scores.values(),
+        key=lambda score: (-score["priority_score"], score["company_id"]),
+    )
+
+    rows: list[TopCompanyRow] = []
+    for rank, score in enumerate(ranked_scores[:limit], start=1):
+        company = companies_by_id.get(score["company_id"])
+        if company is None:
+            continue
+        review = reviews_by_company.get(score["company_id"])
+        rows.append(
+            {
+                "rank": rank,
+                "company_id": company["id"],
+                "company_name": company["name"],
+                "priority_score": score["priority_score"],
+                "funding_stage": score["funding_stage"],
+                "funding_date": score["funding_date"],
+                "location": company.get("location"),
+                "hiring_signal_summary": score["hiring_signal_summary"],
+                "best_role": score["best_role"],
+                "matched_keywords": list(score["matched_keywords"]),
+                "review_status": review["status"] if review is not None else "unreviewed",
+                "primary_action": review.get("primary_action") if review is not None else None,
+            }
+        )
+    return rows
+
+
+def _build_score_record(
+    catalog: CatalogRecord,
+    company: CompanyRecord,
+    now: str,
+    scoring_version: str,
+) -> CompanyScoreRecord:
+    company_id = company["id"]
+    active_jobs = [
+        job
+        for job in catalog["jobs"]
+        if job["company_id"] == company_id and job["is_active"]
+    ]
+    company_pages = [
+        page
+        for page in catalog["scraped_pages"]
+        if page["company_id"] == company_id and page["clean_text"] is not None
+    ]
+    company_text = " ".join(
+        filter(
+            None,
+            [
+                company.get("description"),
+                *(page["clean_text"] for page in company_pages if page["clean_text"]),
+                *(_job_text(job) for job in active_jobs),
+            ],
+        )
+    )
+    latest_funding = _latest_funding_event(catalog, company_id)
+
+    role_fit, hiring_signal, best_role, hiring_summary = _role_and_hiring_scores(active_jobs, company_text)
+    funding_timing = _funding_timing_score(latest_funding, now)
+    technical_stack, matched_keywords = _technical_stack_score(company_text)
+    stage_fit = _stage_fit_score(
+        latest_funding,
+        role_fit=role_fit,
+        hiring_signal=hiring_signal,
+        company_text=company_text,
+    )
+    outreachability = _outreachability_score(catalog, company_id)
+
+    breakdown: ScoreBreakdown = {
+        "role_fit": role_fit,
+        "hiring_signal": hiring_signal,
+        "funding_timing": funding_timing,
+        "technical_stack": technical_stack,
+        "stage_fit": stage_fit,
+        "outreachability": outreachability,
+    }
+    priority_score = (
+        role_fit
+        + hiring_signal
+        + funding_timing
+        + technical_stack
+        + stage_fit
+        + outreachability
+    )
+
+    return {
+        "id": str(uuid4()),
+        "company_id": company_id,
+        "scoring_version": scoring_version,
+        "computed_at": now,
+        "priority_score": priority_score,
+        "breakdown": breakdown,
+        "best_role": best_role,
+        "hiring_signal_summary": hiring_summary,
+        "matched_keywords": matched_keywords,
+        "funding_stage": latest_funding["stage"] if latest_funding is not None else None,
+        "funding_date": _funding_event_date(latest_funding),
+    }
+
+
+def _role_and_hiring_scores(active_jobs: list[JobRecord], company_text: str) -> tuple[int, int, str | None, str]:
+    for job in active_jobs:
+        title = job["title"].lower()
+        description = (job["clean_description"] or "").lower()
+        title_and_description = f"{title} {description}"
+        if _contains_any(title_and_description, EXACT_ROLE_KEYWORDS):
+            return 35, 25, job["title"], "exact target role"
+
+    for job in active_jobs:
+        title = job["title"].lower()
+        description = (job["clean_description"] or "").lower()
+        title_and_description = f"{title} {description}"
+        if _contains_any(title_and_description, ADJACENT_ROLE_KEYWORDS) and _contains_any(
+            title_and_description,
+            STRONG_INFRA_KEYWORDS,
+        ):
+            return 24, 18, job["title"], "adjacent infra role"
+
+    for job in active_jobs:
+        title = job["title"].lower()
+        if _contains_any(title, GENERAL_ENGINEERING_KEYWORDS):
+            return 12, 10, job["title"], "general engineering hiring"
+
+    lowered_text = company_text.lower()
+    if _contains_any(lowered_text, GROWTH_KEYWORDS):
+        return 0, 3, None, "growth-only hiring"
+    return 0, 0, None, "weak or no hiring evidence"
+
+
+def _funding_timing_score(latest_funding: FundingEventRecord | None, now: str) -> int:
+    funding_date = _funding_event_date(latest_funding)
+    if funding_date is None:
+        return 0
+
+    days_since_funding = (_parse_date(now) - _parse_date(funding_date)).days
+    if days_since_funding <= 30:
+        return 15
+    if days_since_funding <= 60:
+        return 10
+    if days_since_funding <= 90:
+        return 6
+    if days_since_funding <= 180:
+        return 3
+    return 0
+
+
+def _technical_stack_score(company_text: str) -> tuple[int, list[str]]:
+    lowered_text = company_text.lower()
+    matched_keywords = _ranked_keywords(lowered_text)
+    rare_matches = sum(1 for keyword in RARE_TECH_KEYWORDS if keyword in lowered_text)
+    specific_matches = sum(1 for keyword in SPECIFIC_TECH_KEYWORDS if keyword in lowered_text)
+    generic_matches = sum(1 for keyword in GENERIC_TECH_KEYWORDS if keyword in lowered_text)
+    score = min(10, (rare_matches * 4) + (specific_matches * 2) + generic_matches)
+    return score, matched_keywords
+
+
+def _stage_fit_score(
+    latest_funding: FundingEventRecord | None,
+    role_fit: int,
+    hiring_signal: int,
+    company_text: str,
+) -> int:
+    if latest_funding is None:
+        return 6 if role_fit >= 24 or hiring_signal >= 18 else 4
+
+    stage = latest_funding["stage"].strip().lower()
+    if stage == "series a":
+        return 10
+    if stage == "seed":
+        return 9
+    if stage == "series b":
+        return 8
+    if stage == "pre-seed":
+        return 7 if role_fit >= 24 or hiring_signal >= 18 else 4
+    if stage.startswith("series c"):
+        if role_fit == 35 or _contains_any(company_text.lower(), REMOTE_SIGNAL_KEYWORDS):
+            return 6
+        return 3
+    if stage in {"unknown", ""}:
+        return 6 if role_fit >= 24 or hiring_signal >= 18 else 4
+    if stage in {"public", "acquired"}:
+        return 0
+    return 4
+
+
+def _outreachability_score(catalog: CatalogRecord, company_id: str) -> int:
+    contact_scores = [
+        OUTREACH_SCORES[contact["kind"]]
+        for contact in catalog.get("contacts", [])
+        if contact["company_id"] == company_id
+    ]
+    return max(contact_scores, default=0)
+
+
+def _latest_funding_event(catalog: CatalogRecord, company_id: str) -> FundingEventRecord | None:
+    company_events = [
+        event
+        for event in catalog.get("funding_events", [])
+        if event["company_id"] == company_id and _funding_event_date(event) is not None
+    ]
+    if not company_events:
+        return None
+    return max(company_events, key=lambda event: _funding_event_date(event) or "")
+
+
+def _funding_event_date(event: FundingEventRecord | None) -> str | None:
+    if event is None:
+        return None
+    return event.get("funded_at") or event.get("announced_at")
+
+
+def _job_text(job: JobRecord) -> str:
+    return " ".join(filter(None, [job["title"], job["clean_description"]]))
+
+
+def _contains_any(text: str, keywords: tuple[str, ...]) -> bool:
+    return any(keyword in text for keyword in keywords)
+
+
+def _ranked_keywords(text: str) -> list[str]:
+    weights = {
+        **{keyword: 3 for keyword in RARE_TECH_KEYWORDS},
+        **{keyword: 2 for keyword in SPECIFIC_TECH_KEYWORDS},
+        **{keyword: 1 for keyword in GENERIC_TECH_KEYWORDS},
+    }
+    matches = [keyword for keyword in weights if keyword in text]
+    ranked_matches = sorted(
+        matches,
+        key=lambda keyword: (-weights[keyword], text.index(keyword), keyword),
+    )
+    return sorted(ranked_matches[:4])
+
+
+def _parse_date(value: str) -> date:
+    normalized = value[:10]
+    return datetime.strptime(normalized, "%Y-%m-%d").date()
+
+
+def _latest_score_by_company(catalog: CatalogRecord) -> dict[str, CompanyScoreRecord]:
+    latest_scores: dict[str, CompanyScoreRecord] = {}
+    for score in catalog.get("company_scores", []):
+        current = latest_scores.get(score["company_id"])
+        if current is None or score["computed_at"] > current["computed_at"]:
+            latest_scores[score["company_id"]] = score
+    return latest_scores

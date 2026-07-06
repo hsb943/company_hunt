@@ -12,6 +12,8 @@ class CompanyRecord(TypedDict):
     name: str
     website_url: str
     careers_url: str | None
+    location: NotRequired[str | None]
+    description: NotRequired[str | None]
 
 
 class ScrapedPageRecord(TypedDict):
@@ -48,6 +50,10 @@ class CatalogRecord(TypedDict):
     companies: list[CompanyRecord]
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
+    funding_events: NotRequired[list["FundingEventRecord"]]
+    contacts: NotRequired[list["ContactRecord"]]
+    company_scores: NotRequired[list["CompanyScoreRecord"]]
+    reviews: NotRequired[list["ReviewRecord"]]
 
 
 class FetchResponse(TypedDict, total=False):
@@ -74,3 +80,75 @@ class JobCandidate(TypedDict):
     extraction_method: ExtractionMethod
     raw_description: NotRequired[str | None]
     clean_description: NotRequired[str | None]
+
+
+ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", "recruiter", "general"]
+ReviewStatus = Literal[
+    "unreviewed",
+    "shortlisted",
+    "applied",
+    "contacted",
+    "follow-up",
+    "rejected",
+    "ignored",
+]
+
+
+class FundingEventRecord(TypedDict):
+    id: str
+    company_id: str
+    stage: str
+    announced_at: NotRequired[str | None]
+    funded_at: NotRequired[str | None]
+
+
+class ContactRecord(TypedDict):
+    id: str
+    company_id: str
+    kind: ContactKind
+    name: str
+    url: str
+
+
+class ScoreBreakdown(TypedDict):
+    role_fit: int
+    hiring_signal: int
+    funding_timing: int
+    technical_stack: int
+    stage_fit: int
+    outreachability: int
+
+
+class CompanyScoreRecord(TypedDict):
+    id: str
+    company_id: str
+    scoring_version: str
+    computed_at: str
+    priority_score: int
+    breakdown: ScoreBreakdown
+    best_role: str | None
+    hiring_signal_summary: str
+    matched_keywords: list[str]
+    funding_stage: str | None
+    funding_date: str | None
+
+
+class ReviewRecord(TypedDict):
+    company_id: str
+    status: ReviewStatus
+    primary_action: NotRequired[str | None]
+
+
+class TopCompanyRow(TypedDict):
+    rank: int
+    company_id: str
+    company_name: str
+    priority_score: int
+    funding_stage: str | None
+    funding_date: str | None
+    location: str | None
+    hiring_signal_summary: str
+    best_role: str | None
+    matched_keywords: list[str]
+    review_status: ReviewStatus
+    primary_action: str | None
