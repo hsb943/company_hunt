@@ -7,11 +7,21 @@ from company_hunt.models import (
     CompanyAnalysisRecord,
     CompanyDetail,
     CompanyRecord,
+    ContactRecord,
     FundingEventRecord,
     JobRecord,
     ScrapedPageRecord,
 )
 from company_hunt.storage import load_catalog
+
+CONTACT_SORT_RANK = {
+    "cto": 0,
+    "engineering_leader": 1,
+    "hiring_manager": 2,
+    "founder": 3,
+    "recruiter": 4,
+    "general": 5,
+}
 
 
 def get_company_detail(catalog_path: Path, company_id: str) -> CompanyDetail:
@@ -22,6 +32,7 @@ def get_company_detail(catalog_path: Path, company_id: str) -> CompanyDetail:
         "funding_events": _company_funding_events(catalog, company_id),
         "scraped_pages": _company_scraped_pages(catalog, company_id),
         "jobs": _company_jobs(catalog, company_id),
+        "contacts": _company_contacts(catalog, company_id),
         "latest_analysis": _latest_company_analysis(catalog, company_id),
     }
 
@@ -51,6 +62,17 @@ def _company_funding_events(catalog: CatalogRecord, company_id: str) -> list[Fun
     return sorted(
         (event for event in catalog.get("funding_events", []) if event["company_id"] == company_id),
         key=lambda event: ((event.get("funded_at") or event.get("announced_at") or ""), event["id"]),
+    )
+
+
+def _company_contacts(catalog: CatalogRecord, company_id: str) -> list[ContactRecord]:
+    return sorted(
+        (contact for contact in catalog.get("contacts", []) if contact["company_id"] == company_id),
+        key=lambda contact: (
+            CONTACT_SORT_RANK.get(contact["kind"], 99),
+            contact["name"].lower(),
+            contact["id"],
+        ),
     )
 
 

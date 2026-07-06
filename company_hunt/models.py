@@ -6,6 +6,9 @@ PageType = Literal["homepage", "about", "careers", "job_detail", "yc_profile", "
 ExtractionMethod = Literal["structured_data", "ats_link", "visible_link", "visible_text", "none"]
 EmbeddingSourceType = Literal["target_profile", "company", "scraped_page", "job"]
 ContactKind = Literal["founder", "cto", "engineering_leader", "hiring_manager", "recruiter", "general"]
+ContactType = Literal["person", "company_contact", "contact_form"]
+ContactSourceType = Literal["public", "official", "manual"]
+ContactConfidence = Literal["low", "medium", "high"]
 ReviewStatus = Literal[
     "unreviewed",
     "shortlisted",
@@ -99,7 +102,15 @@ class ContactRecord(TypedDict):
     company_id: str
     kind: ContactKind
     name: str
-    url: str
+    role_title: str
+    contact_type: ContactType
+    source_type: ContactSourceType
+    source_url: str
+    confidence: ContactConfidence
+    profile_urls: list[str]
+    email: str | None
+    notes: str | None
+    url: NotRequired[str]
 
 
 class ScoreBreakdown(TypedDict):
@@ -188,6 +199,7 @@ class CompanyDetail(TypedDict):
     funding_events: list[FundingEventRecord]
     scraped_pages: list[ScrapedPageRecord]
     jobs: list[JobRecord]
+    contacts: list[ContactRecord]
     latest_analysis: CompanyAnalysisRecord | None
 
 
